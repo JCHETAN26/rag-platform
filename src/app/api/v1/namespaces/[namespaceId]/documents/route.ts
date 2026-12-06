@@ -11,7 +11,7 @@ import {
   getOwnedNamespace,
   json,
   parseBody,
-  withApiKey,
+  withAuth,
 } from "@/lib/api";
 import { newId } from "@/lib/ids";
 
@@ -53,7 +53,7 @@ const columns = {
 
 type Params = { namespaceId: string };
 
-export const GET = withApiKey<Params>(async ({ params, userId }) => {
+export const GET = withAuth<Params>(async ({ params, userId }) => {
   const namespace = await getOwnedNamespace(params.namespaceId, userId);
   const rows = await db
     .select(columns)
@@ -143,7 +143,7 @@ const createFromUpload = async (req: NextRequest, namespaceId: string) => {
  * Accepts either JSON (`{ text, name?, metadata? }`) or a multipart upload
  * (`file`, optional `name` and JSON `metadata`).
  */
-export const POST = withApiKey<Params>(async ({ req, params, userId }) => {
+export const POST = withAuth<Params>(async ({ req, params, userId }) => {
   const namespace = await getOwnedNamespace(params.namespaceId, userId);
 
   if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {

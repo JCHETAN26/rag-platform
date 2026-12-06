@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { search } from "@/engine/search";
-import { getOwnedNamespace, json, parseBody, withApiKey } from "@/lib/api";
+import { getOwnedNamespace, json, parseBody, withAuth } from "@/lib/api";
 
 const searchSchema = z.object({
   query: z.string().trim().min(1).max(2000),
@@ -24,7 +24,7 @@ const searchSchema = z.object({
     .optional(),
 });
 
-export const POST = withApiKey<{ namespaceId: string }>(
+export const POST = withAuth<{ namespaceId: string }>(
   async ({ req, params, userId }) => {
     const namespace = await getOwnedNamespace(params.namespaceId, userId);
     const body = await parseBody(req, searchSchema);

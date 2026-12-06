@@ -2,11 +2,11 @@ import { and, eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { documents } from "@/db/schema";
-import { ApiError, getOwnedNamespace, json, withApiKey } from "@/lib/api";
+import { ApiError, getOwnedNamespace, json, withAuth } from "@/lib/api";
 
 type Params = { namespaceId: string; documentId: string };
 
-export const GET = withApiKey<Params>(async ({ params, userId }) => {
+export const GET = withAuth<Params>(async ({ params, userId }) => {
   const namespace = await getOwnedNamespace(params.namespaceId, userId);
   const [document] = await db
     .select()
@@ -21,7 +21,7 @@ export const GET = withApiKey<Params>(async ({ params, userId }) => {
   return json(document);
 });
 
-export const DELETE = withApiKey<Params>(async ({ params, userId }) => {
+export const DELETE = withAuth<Params>(async ({ params, userId }) => {
   const namespace = await getOwnedNamespace(params.namespaceId, userId);
   // chunks are removed by the foreign key cascade
   const [deleted] = await db

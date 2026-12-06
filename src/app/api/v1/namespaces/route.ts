@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { db } from "@/db/client";
 import { namespaces } from "@/db/schema";
-import { ApiError, json, parseBody, withApiKey } from "@/lib/api";
+import { ApiError, json, parseBody, withAuth } from "@/lib/api";
 import { newId } from "@/lib/ids";
 
 const createSchema = z.object({
@@ -14,7 +14,7 @@ const createSchema = z.object({
     .max(60),
 });
 
-export const GET = withApiKey(async ({ userId }) => {
+export const GET = withAuth(async ({ userId }) => {
   const rows = await db
     .select()
     .from(namespaces)
@@ -23,7 +23,7 @@ export const GET = withApiKey(async ({ userId }) => {
   return json(rows);
 });
 
-export const POST = withApiKey(async ({ req, userId }) => {
+export const POST = withAuth(async ({ req, userId }) => {
   const body = await parseBody(req, createSchema);
   const [namespace] = await db
     .insert(namespaces)

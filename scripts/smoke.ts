@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- responses are untyped JSON */
 // End-to-end check against a running server and worker.
 // Usage: API_KEY=... NAMESPACE_ID=... bun run smoke
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
