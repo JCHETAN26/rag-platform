@@ -65,8 +65,13 @@ test("sign up, add documents, search, manage keys", async ({ page }) => {
   // the searches show up in metrics
   await page.getByRole("link", { name: "Metrics" }).click();
   await expect(page.getByText("2 of 2")).toBeVisible();
-  await expect(page.getByRole("cell", { name: "hybrid+rerank" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "keyword" })).toBeVisible();
+  // search logs are written after the response is sent, so the newest
+  // search can be missing on the first load
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("cell", { name: "hybrid+rerank" })).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("cell", { name: "keyword" })).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
   if (shots) await page.screenshot({ path: "docs/metrics.png" });
 
   // chat explains itself when no model key is configured, or answers
