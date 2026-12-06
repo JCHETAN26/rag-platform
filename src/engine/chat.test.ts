@@ -197,3 +197,35 @@ test("gives up after a bounded number of steps", async () => {
   });
   expect(requests).toHaveLength(8);
 });
+
+test("marks text written before a tool call as not part of the answer", async () => {
+  const { stream } = scripted([
+    {
+      deltas: ["Let me look that up."],
+      message: message(
+        [
+          { type: "text", text: "Let me look that up." },
+          { type: "tool_use", id: "tu_1", name: "search", input: { query: "refund window" } },
+        ],
+        "tool_use",
+      ),
+    },
+    {
+      deltas: ["45 days [1]."],
+      message: message([{ type: "text", text: "45 days [1]." }], "end_turn"),
+    },
+  ]);
+
+  const events: ChatEvent[] = [];
+  await runChat({
+    history: [{ role: "user", content: "How long do I have to return an item?" }],
+    emit: (e) => events.push(e),
+    deps: {
+      stream,
+      search: async () => [chunk("chk_a", "Items can be returned within 45 days.")],
+      expand: async () => [],
+    },
+  });
+
+  expect(events.map((e) => e.type)).toEqual(["text", "discard", "search", "sources", "text", "done"]);
+});

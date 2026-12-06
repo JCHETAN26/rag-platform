@@ -94,6 +94,10 @@ const ask = async (question: string): Promise<Run> => {
       if (event.type === "text") {
         run.firstTokenMs ??= performance.now() - started;
         run.answer += event.delta;
+      } else if (event.type === "discard") {
+        // a remark before a tool call, not the answer
+        run.answer = "";
+        run.firstTokenMs = null;
       } else if (event.type === "sources") {
         run.sources.push(...event.sources);
       } else if (event.type === "done") {
@@ -112,15 +116,15 @@ const citedNumbers = (answer: string) =>
   [...answer.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1]));
 
 const gradeSchema = z.object({
-  citations: z
+  statements: z
     .array(
       z.object({
-        n: z.number().describe("The passage number cited."),
-        statement: z.string().describe("The statement in the answer that carries this citation."),
+        statement: z.string().describe("A statement in the answer that carries citations."),
+        cited: z.array(z.number()).describe("The passage numbers cited for it."),
         verdict: z.enum(["supported", "partly_supported", "not_supported"]),
       }),
     )
-    .describe("One entry for each [n] marker in the answer, in order."),
+    .describe("One entry for each cited statement in the answer, in order."),
   declined: z.boolean(),
   usedOutsideKnowledge: z.boolean(),
 });
@@ -144,10 +148,10 @@ const grade = async (run: Run): Promise<Grade> => {
         role: "user",
         content: `You are checking an answer that a retrieval system wrote. Each [n] in the answer cites the passage with that number. Judge each citation only against the text of the passage it cites, not against what you know to be true.
 
-Give one entry for each [n] marker in the answer, in order. A statement cited to two passages gets two entries, each judged against its own passage. The verdicts are:
-- supported: the passage states everything the statement attributes to it.
-- partly_supported: the passage backs part of the statement, and the rest is absent from it or differs.
-- not_supported: the passage does not back the statement.
+Give one entry for each statement in the answer that carries one or more [n] markers, in order. Judge it against all the passages it cites taken together. The verdicts are:
+- supported: the cited passages together state everything the statement claims.
+- partly_supported: they back part of the statement, and the rest is absent from them or differs.
+- not_supported: they do not back the statement.
 
 Set declined to true if the answer says the knowledge base does not contain an answer, for every part of the question. Set usedOutsideKnowledge to true if the answer states a fact that answers the question and that fact carries no citation.
 
@@ -231,7 +235,7 @@ const main = async () => {
     inCorpus.push(result);
     console.log(
       `[${i + 1}/${questions.length}] ${seconds(run.totalMs)}, ${run.searches} searches, ${numbers.length} citations, ` +
-        `${result.grade.citations.filter((c) => c.verdict !== "supported").length} not fully supported` +
+        `${result.grade.statements.filter((c) => c.verdict !== "supported").length} of ${result.grade.statements.length} statements not fully supported` +
         (run.error ? `, ERROR ${run.error}` : ""),
     );
   }
@@ -249,10 +253,11 @@ const main = async () => {
   const all = [...inCorpus, ...outOfCorpus];
   const markers = inCorpus.flatMap((run) => citedNumbers(run.answer));
   const outOfRange = inCorpus.flatMap((run) => run.outOfRange);
-  const verdicts = inCorpus.flatMap((run) => run.grade.citations.map((c) => c.verdict));
+  const verdicts = inCorpus.flatMap((run) => run.grade.statements.map((c) => c.verdict));
   const count = (verdict: string) => verdicts.filter((v) => v === verdict).length;
   const firstToken = inCorpus.flatMap((run) => (run.firstTokenMs === null ? [] : [run.firstTokenMs]));
   const totals = inCorpus.map((run) => run.totalMs);
+  const firstEvents = inCorpus.map((run) => run.firstEventMs);
   const declined = outOfCorpus.filter(
     (run) => run.grade.declined && !run.grade.usedOutsideKnowledge,
   ).length;
@@ -266,14 +271,16 @@ const main = async () => {
     answersWithCitations: inCorpus.filter((run) => citedNumbers(run.answer).length > 0).length,
     citationMarkers: markers.length,
     citationsOutOfRange: outOfRange.length,
-    citationsGraded: verdicts.length,
-    citationsSupported: count("supported"),
-    citationsPartlySupported: count("partly_supported"),
-    citationsNotSupported: count("not_supported"),
+    statementsGraded: verdicts.length,
+    statementsSupported: count("supported"),
+    statementsPartlySupported: count("partly_supported"),
+    statementsNotSupported: count("not_supported"),
     answersCitingRelevantDocument: inCorpus.filter((run) => run.citedRelevant).length,
     averageSearches: inCorpus.reduce((sum, run) => sum + run.searches, 0) / inCorpus.length,
     outOfCorpusQuestions: outOfCorpus.length,
     outOfCorpusDeclined: declined,
+    firstEventP50Ms: percentile(firstEvents, 50),
+    firstEventP95Ms: percentile(firstEvents, 95),
     firstTokenP50Ms: percentile(firstToken, 50),
     firstTokenP95Ms: percentile(firstToken, 95),
     totalP50Ms: percentile(totals, 50),
@@ -292,18 +299,22 @@ const main = async () => {
     "|---|---|",
     `| Requests that ended in an error | ${summary.errors} of ${all.length} |`,
     `| Citation markers pointing at a passage the model was not shown | ${summary.citationsOutOfRange} of ${summary.citationMarkers} |`,
-    `| Citations fully supported by the cited passage | ${summary.citationsSupported} of ${summary.citationsGraded} (${percent(summary.citationsSupported, summary.citationsGraded)}) |`,
-    `| Citations partly supported | ${summary.citationsPartlySupported} of ${summary.citationsGraded} |`,
-    `| Citations not supported | ${summary.citationsNotSupported} of ${summary.citationsGraded} |`,
+    `| Cited statements fully supported by their cited passages | ${summary.statementsSupported} of ${summary.statementsGraded} (${percent(summary.statementsSupported, summary.statementsGraded)}) |`,
+    `| Cited statements partly supported | ${summary.statementsPartlySupported} of ${summary.statementsGraded} |`,
+    `| Cited statements not supported | ${summary.statementsNotSupported} of ${summary.statementsGraded} |`,
     `| Answers citing a document SciFact labels relevant | ${summary.answersCitingRelevantDocument} of ${summary.questions} (${percent(summary.answersCitingRelevantDocument, summary.questions)}) |`,
     `| Out-of-corpus questions declined without outside knowledge | ${summary.outOfCorpusDeclined} of ${summary.outOfCorpusQuestions} |`,
     `| Searches per answer (average) | ${summary.averageSearches.toFixed(1)} |`,
+    `| Time to first progress event (the first search shown), p50 / p95 | ${seconds(summary.firstEventP50Ms)} / ${seconds(summary.firstEventP95Ms)} |`,
     `| Time to first answer token, p50 / p95 | ${seconds(summary.firstTokenP50Ms)} / ${seconds(summary.firstTokenP95Ms)} |`,
     `| Time to complete answer, p50 / p95 | ${seconds(summary.totalP50Ms)} / ${seconds(summary.totalP95Ms)} |`,
     "",
-    "Time to first answer token includes the model deciding to search, the",
-    "searches themselves and the model reading the results, so it is far larger",
-    "than retrieval latency alone.",
+    "Time to first answer token covers every search round: the model deciding",
+    "what to search, the searches (reranked on the CPU), and the model reading",
+    "the results. The model finishes thinking before it writes, so the answer",
+    "text arrives close to the end. For comparison, RESULTS.md measures one",
+    "hybrid search at a median of 74 ms, and about 2.3 s with reranking, which",
+    "chat turns on.",
     "",
     "Reproduce with `bun run chat-eval`.",
     "",

@@ -33,6 +33,11 @@ export type ChatEvent =
   | { type: "expand"; documentId: string; sequenceNumber: number }
   | { type: "sources"; sources: ChatSource[] }
   | { type: "text"; delta: string }
+  /**
+   * The text sent so far was a remark before a tool call ("let me look
+   * further"), not part of the answer. Clients should drop it.
+   */
+  | { type: "discard" }
   | { type: "done"; searches: number; stopReason: string | null }
   | { type: "error"; message: string };
 
@@ -214,7 +219,11 @@ export const runChat = async ({
           }
         : {}),
     });
-    stream.on("text", (delta) => emit({ type: "text", delta }));
+    let wroteText = false;
+    stream.on("text", (delta) => {
+      wroteText = true;
+      emit({ type: "text", delta });
+    });
 
     let message: Anthropic.Beta.BetaMessage;
     try {
@@ -243,6 +252,10 @@ export const runChat = async ({
 
     // a tool input cut off by the token limit must not be run
     if (stopReason === "max_tokens") break;
+
+    // text streamed before a tool call is not the answer; the answer is the
+    // text of the step that ends the turn
+    if (wroteText) emit({ type: "discard" });
 
     messages.push({ role: "assistant", content: message.content });
     // every result goes back in one message, so parallel calls stay parallel

@@ -28,6 +28,7 @@ type ChatEvent =
   | { type: "expand"; documentId: string; sequenceNumber: number }
   | { type: "sources"; sources: Source[] }
   | { type: "text"; delta: string }
+  | { type: "discard" }
   | { type: "done" }
   | { type: "error"; message: string };
 
@@ -92,6 +93,13 @@ export default function ChatPage({
         return updateLast((m) => ({ ...m, sources: [...m.sources, ...event.sources] }));
       case "text":
         return updateLast((m) => ({ ...m, content: m.content + event.delta }));
+      case "discard":
+        // a remark made before a tool call: show it as a step, not as the answer
+        return updateLast((m) => ({
+          ...m,
+          content: "",
+          steps: m.content.trim() ? [...m.steps, m.content.trim()] : m.steps,
+        }));
       case "error":
         return updateLast((m) => ({ ...m, error: event.message }));
     }
