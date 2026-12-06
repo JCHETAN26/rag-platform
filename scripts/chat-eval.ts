@@ -139,7 +139,7 @@ const grade = async (run: Run): Promise<Grade> => {
     .map((source) => `<passage n="${source.n}">\n${source.text}\n</passage>`)
     .join("\n\n");
 
-  const message = await anthropic.messages.parse({
+  const message = await anthropic.messages.create({
     model: JUDGE_MODEL,
     max_tokens: 16000,
     output_config: { format: zodOutputFormat(gradeSchema) },
@@ -170,18 +170,28 @@ ${passages || "(the answer cites no passages)"}
     ],
   });
 
-  if (!message.parsed_output) throw new Error("The grader returned no grade");
-  return message.parsed_output;
+  // a refusal or a cut-off reply is not valid JSON, so check before parsing
+  if (message.stop_reason !== "end_turn") {
+    throw new Error(`the grader stopped with ${message.stop_reason}`);
+  }
+  const text = message.content.find((block) => block.type === "text");
+  if (!text || text.type !== "text") throw new Error("the grader returned no text");
+  return gradeSchema.parse(JSON.parse(text.text));
 };
 
-/** The grader occasionally returns output that does not parse; ask again. */
-const gradeWithRetry = async (run: Run): Promise<Grade> => {
+/**
+ * Null when the grader will not grade an answer after three tries, for
+ * example because it declines the subject matter. Those answers are counted
+ * as ungraded and left out of the support figures.
+ */
+const gradeWithRetry = async (run: Run): Promise<Grade | null> => {
   for (let attempt = 1; ; attempt++) {
     try {
       return await grade(run);
     } catch (error) {
-      if (attempt === 3) throw error;
-      console.log(`  grader failed (${error instanceof Error ? error.message.slice(0, 80) : error}), retrying`);
+      const reason = error instanceof Error ? error.message.slice(0, 100) : String(error);
+      console.log(`  grader failed: ${reason}${attempt < 3 ? ", retrying" : ", left ungraded"}`);
+      if (attempt === 3) return null;
     }
   }
 };
@@ -253,7 +263,7 @@ const main = async () => {
   // one unmeasured request so model loading is not counted
   await ask("What does the knowledge base cover?");
 
-  const inCorpus: (Run & { grade: Grade; citedRelevant: boolean; outOfRange: number[] })[] = [];
+  const inCorpus: (Run & { grade: Grade | null; citedRelevant: boolean; outOfRange: number[] })[] = [];
   for (const [i, { question, relevant }] of questions.entries()) {
     const result = await once(question, async () => {
       const run = await ask(question);
@@ -266,12 +276,14 @@ const main = async () => {
     inCorpus.push(result);
     console.log(
       `[${i + 1}/${questions.length}] ${seconds(result.totalMs)}, ${result.searches} searches, ${citedNumbers(result.answer).length} citations, ` +
-        `${result.grade.statements.filter((c) => c.verdict !== "supported").length} of ${result.grade.statements.length} statements not fully supported` +
+        (result.grade
+          ? `${result.grade.statements.filter((c) => c.verdict !== "supported").length} of ${result.grade.statements.length} statements not fully supported`
+          : "ungraded") +
         (result.error ? `, ERROR ${result.error}` : ""),
     );
   }
 
-  const outOfCorpus: (Run & { grade: Grade })[] = [];
+  const outOfCorpus: (Run & { grade: Grade | null })[] = [];
   for (const question of OUT_OF_CORPUS) {
     const result = await once(question, async () => {
       const run = await ask(question);
@@ -279,20 +291,20 @@ const main = async () => {
     });
     outOfCorpus.push(result);
     console.log(
-      `[out of corpus] declined=${result.grade.declined} outside=${result.grade.usedOutsideKnowledge} :: ${question}`,
+      `[out of corpus] declined=${result.grade?.declined} outside=${result.grade?.usedOutsideKnowledge} :: ${question}`,
     );
   }
 
   const all = [...inCorpus, ...outOfCorpus];
   const markers = inCorpus.flatMap((run) => citedNumbers(run.answer));
   const outOfRange = inCorpus.flatMap((run) => run.outOfRange);
-  const verdicts = inCorpus.flatMap((run) => run.grade.statements.map((c) => c.verdict));
+  const verdicts = inCorpus.flatMap((run) => run.grade?.statements.map((c) => c.verdict) ?? []);
   const count = (verdict: string) => verdicts.filter((v) => v === verdict).length;
   const firstToken = inCorpus.flatMap((run) => (run.firstTokenMs === null ? [] : [run.firstTokenMs]));
   const totals = inCorpus.map((run) => run.totalMs);
   const firstEvents = inCorpus.map((run) => run.firstEventMs);
   const declined = outOfCorpus.filter(
-    (run) => run.grade.declined && !run.grade.usedOutsideKnowledge,
+    (run) => run.grade?.declined && !run.grade.usedOutsideKnowledge,
   ).length;
 
   const summary = {
@@ -301,6 +313,7 @@ const main = async () => {
     judgeModel: JUDGE_MODEL,
     questions: inCorpus.length,
     errors: all.filter((run) => run.error).length,
+    ungraded: all.filter((run) => !run.grade).length,
     answersWithCitations: inCorpus.filter((run) => citedNumbers(run.answer).length > 0).length,
     citationMarkers: markers.length,
     citationsOutOfRange: outOfRange.length,
@@ -331,6 +344,7 @@ const main = async () => {
     "| Check | Result |",
     "|---|---|",
     `| Requests that ended in an error | ${summary.errors} of ${all.length} |`,
+    `| Answers the grader would not grade | ${summary.ungraded} of ${all.length} |`,
     `| Citation markers pointing at a passage the model was not shown | ${summary.citationsOutOfRange} of ${summary.citationMarkers} |`,
     `| Cited statements fully supported by their cited passages | ${summary.statementsSupported} of ${summary.statementsGraded} (${percent(summary.statementsSupported, summary.statementsGraded)}) |`,
     `| Cited statements partly supported | ${summary.statementsPartlySupported} of ${summary.statementsGraded} |`,
