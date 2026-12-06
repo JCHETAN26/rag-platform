@@ -11,7 +11,8 @@
 // Range checks are exact. "Backed by the passage" and "declined" are graded
 // by a second model call, so read those as a model's judgement.
 //
-// Usage: API_KEY=... NAMESPACE_ID=... bun run chat-eval [--questions N]
+// Usage: API_KEY=... NAMESPACE_ID=... bun run chat-eval [--questions N] [--label NAME] [--fresh]
+// The server's CHAT_EFFORT and CHAT_RERANK settings decide what is measured.
 // Needs ANTHROPIC_API_KEY for the grader, and a running server.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
@@ -32,6 +33,12 @@ if (!KEY || !NS) {
   console.error("Set API_KEY and NAMESPACE_ID");
   process.exit(1);
 }
+
+// --label names a configuration under test, for example "fast". Its results
+// go to their own files so they can be compared with the default run.
+const labelArg = process.argv.indexOf("--label");
+const LABEL = labelArg === -1 ? "" : String(process.argv[labelArg + 1]);
+const SUFFIX = LABEL ? `-${LABEL}` : "";
 
 const questionArg = process.argv.indexOf("--questions");
 const QUESTION_COUNT = questionArg === -1 ? 30 : Number(process.argv[questionArg + 1]);
@@ -199,7 +206,7 @@ const gradeWithRetry = async (run: Run): Promise<Grade | null> => {
 // Finished questions are kept on disk, so a run that stops part-way can be
 // continued without asking (and paying for) the same questions again.
 // Pass --fresh to start over.
-const PROGRESS = ".cache/chat-eval-progress.json";
+const PROGRESS = `.cache/chat-eval-progress${SUFFIX}.json`;
 const progress: Record<string, unknown> =
   !process.argv.includes("--fresh") && existsSync(PROGRESS)
     ? JSON.parse(readFileSync(PROGRESS, "utf8"))
@@ -309,6 +316,7 @@ const main = async () => {
 
   const summary = {
     date: new Date().toISOString().slice(0, 10),
+    label: LABEL || "default",
     chatModel: process.env.CHAT_MODEL ?? "claude-opus-5-5",
     judgeModel: JUDGE_MODEL,
     questions: inCorpus.length,
@@ -334,7 +342,7 @@ const main = async () => {
   };
 
   const markdown = [
-    "# Chat evaluation",
+    `# Chat evaluation${LABEL ? ` (${LABEL})` : ""}`,
     "",
     `Live run against \`${summary.chatModel}\` over the SciFact namespace (5,183 abstracts), ${summary.date}.`,
     `${summary.questions} SciFact test claims were asked as questions, plus ${summary.outOfCorpusQuestions} questions the corpus cannot answer.`,
@@ -368,9 +376,9 @@ const main = async () => {
   ].join("\n");
 
   mkdirSync("eval", { recursive: true });
-  writeFileSync("eval/CHAT_RESULTS.md", markdown);
+  writeFileSync(`eval/CHAT_RESULTS${SUFFIX}.md`, markdown);
   writeFileSync(
-    "eval/chat-results.json",
+    `eval/chat-results${SUFFIX}.json`,
     JSON.stringify(
       {
         summary,

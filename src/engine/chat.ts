@@ -4,6 +4,9 @@ import { z } from "zod";
 
 export const DEFAULT_CHAT_MODEL = "claude-opus-5-5";
 
+export const CHAT_EFFORTS = ["low", "medium", "high"] as const;
+export type ChatEffort = (typeof CHAT_EFFORTS)[number];
+
 // Models that accept the server-side refusal fallback parameter.
 const FALLBACK_MODELS = new Set([
   "claude-opus-5-5",
@@ -126,11 +129,14 @@ export const runChat = async ({
   deps,
   emit,
   model = DEFAULT_CHAT_MODEL,
+  effort = "medium",
 }: {
   history: ChatTurn[];
   deps: ChatDeps;
   emit: (event: ChatEvent) => void;
   model?: string;
+  /** how much the model thinks before answering */
+  effort?: ChatEffort;
 }) => {
   // Earlier turns are replayed as text only. The messages of the turn in
   // progress are appended unchanged, thinking blocks included.
@@ -210,7 +216,7 @@ export const runChat = async ({
       system: SYSTEM_PROMPT,
       tools: TOOLS,
       messages,
-      output_config: { effort: "medium" },
+      output_config: { effort },
       cache_control: { type: "ephemeral" },
       ...(FALLBACK_MODELS.has(model)
         ? {

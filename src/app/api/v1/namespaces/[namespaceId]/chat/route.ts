@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { ChatChunk, ChatEvent } from "@/engine/chat";
 import { db } from "@/db/client";
 import { documents } from "@/db/schema";
-import { DEFAULT_CHAT_MODEL, runChat } from "@/engine/chat";
+import type { ChatEffort } from "@/engine/chat";
+import { CHAT_EFFORTS, DEFAULT_CHAT_MODEL, runChat } from "@/engine/chat";
 import { expandChunk, search } from "@/engine/search";
 import { ApiError, getOwnedNamespace, parseBody, withAuth } from "@/lib/api";
 
@@ -76,6 +77,12 @@ export const POST = withAuth<{ namespaceId: string }>(
     }
 
     const client = new Anthropic();
+    // Both settings trade answer latency against quality; eval/CHAT_RESULTS.md
+    // has the measurements behind the defaults.
+    const effort = CHAT_EFFORTS.find((e) => e === process.env.CHAT_EFFORT) as
+      | ChatEffort
+      | undefined;
+    const rerankSearches = process.env.CHAT_RERANK !== "off";
     const encoder = new TextEncoder();
 
     const body = new ReadableStream<Uint8Array>({
@@ -94,6 +101,7 @@ export const POST = withAuth<{ namespaceId: string }>(
           await runChat({
             history: messages,
             model: process.env.CHAT_MODEL || DEFAULT_CHAT_MODEL,
+            effort,
             emit,
             deps: {
               stream: (request) =>
@@ -106,7 +114,7 @@ export const POST = withAuth<{ namespaceId: string }>(
                       query,
                       mode: "hybrid",
                       topK: 6,
-                      rerank: true,
+                      rerank: rerankSearches,
                     })
                   ).results,
                 ),
