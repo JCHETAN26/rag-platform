@@ -51,17 +51,17 @@ export type SearchResult = {
 // Standard reciprocal rank fusion constant.
 const RRF_K = 60;
 
-// Chosen on the SciFact train split (`bun run eval --tune`), not the test
-// split the published numbers come from.
-export const DEFAULT_KEYWORD_WEIGHT = Number(process.env.KW_WEIGHT ?? 0.5);
+// Share of the fused score given to the keyword ranking. Chosen on the
+// SciFact train split (`bun run eval --tune`), not the test split the
+// published numbers come from: 0.2 raised recall without lowering nDCG, and
+// larger weights lowered both.
+export const DEFAULT_KEYWORD_WEIGHT = 0.2;
 
-// temporary: which Postgres ranking function the keyword side uses
-const kwRank = (q: SQL) =>
-  process.env.KW_RANK === "rank"
-    ? sql`ts_rank(c.tsv, ${q}, 1)`
-    : process.env.KW_RANK === "rank0"
-      ? sql`ts_rank(c.tsv, ${q})`
-      : sql`ts_rank_cd(c.tsv, ${q})`;
+// ts_rank counts matching terms; flag 1 divides by 1 + log(document length)
+// so long chunks do not win on length alone. ts_rank_cd (cover density)
+// rewards terms that sit close together, which suits phrase queries but
+// scored 15 nDCG points lower on natural-language questions.
+const keywordRank = sql`ts_rank(c.tsv, tq.q, 1)`;
 
 const COLUMNS = sql`c.id, c.document_id AS "documentId", c.sequence_number AS "sequenceNumber", c.page_number AS "pageNumber", c.text, c.metadata`;
 
@@ -79,7 +79,7 @@ const buildWhere = (options: SearchOptions) => {
 };
 
 // plainto_tsquery ANDs every term, which returns nothing for most natural
-// language questions. OR-ing the terms and ranking by ts_rank_cd keeps recall.
+// language questions. OR-ing the terms and ranking the matches keeps recall.
 // Used as a FROM item, so it has to be a subquery and not a bare cast.
 const tsQuery = (query: string) =>
   sql`(SELECT replace(plainto_tsquery('english', ${query})::text, '&', '|')::tsquery AS q) tq`;
@@ -129,7 +129,7 @@ export const search = async (options: SearchOptions) => {
 
     if (mode === "keyword") {
       return tx.execute(sql`
-        SELECT ${COLUMNS}, ${kwRank(sql`tq.q`)} AS score
+        SELECT ${COLUMNS}, ${keywordRank} AS score
         FROM chunks c, ${tsQuery(query)}
         WHERE ${where} AND c.tsv @@ tq.q
         ORDER BY score DESC, c.id
@@ -146,10 +146,10 @@ export const search = async (options: SearchOptions) => {
         LIMIT ${candidates}
       ),
       keyword AS (
-        SELECT c.id, row_number() OVER (ORDER BY ${kwRank(sql`tq.q`)} DESC, c.id) AS rank
+        SELECT c.id, row_number() OVER (ORDER BY ${keywordRank} DESC, c.id) AS rank
         FROM chunks c, ${tsQuery(query)}
         WHERE ${where} AND c.tsv @@ tq.q
-        ORDER BY ${kwRank(sql`tq.q`)} DESC, c.id
+        ORDER BY ${keywordRank} DESC, c.id
         LIMIT ${candidates}
       ),
       fused AS (
