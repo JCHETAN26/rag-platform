@@ -15,7 +15,8 @@
 // production. Latency is the full search() call inside this process: query
 // embedding plus the database query, with no HTTP layer.
 //
-// Usage: bun run scale-test [--tiers 1000,10000] [--queries 200]
+// Usage: bun run scale-test [--tiers 1000,10000] [--queries 200] [--keep]
+// The test namespace is removed afterwards unless --keep is given.
 // Needs the SciFact namespace: run `bun run eval` first.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
@@ -63,6 +64,16 @@ const percentile = (values: number[], p: number) => {
 };
 const round = (value: number, digits = 1) => Number(value.toFixed(digits));
 
+// Deleting a large namespace leaves the HNSW index several times larger than
+// the vectors that remain. The planner then prices an index scan above a
+// sequential scan and falls back to exact search (measured: 54 ms a query
+// instead of 15 ms on 10K chunks, with a 273 MB index). Rebuilding restores
+// it, so the test does this before it starts and after it cleans up.
+const resetIndexes = async () => {
+  await db.execute(sql`REINDEX TABLE chunks`);
+  await db.execute(sql`VACUUM (ANALYZE) chunks`);
+};
+
 const main = async () => {
   const [user] = await db.select().from(users).where(eq(users.email, "eval@example.com"));
   const [source] = user
@@ -91,8 +102,7 @@ const main = async () => {
   await db
     .delete(namespaces)
     .where(and(eq(namespaces.userId, user.id), eq(namespaces.slug, "scale-test")));
-  // clear out the rows of a previous run before measuring anything
-  await db.execute(sql`VACUUM (ANALYZE) chunks`);
+  await resetIndexes();
   const [namespace] = await db
     .insert(namespaces)
     .values({ id: newId("ns"), userId: user.id, name: "Scale test", slug: "scale-test" })
@@ -247,6 +257,12 @@ const main = async () => {
     "Raw numbers: [scale-results.json](scale-results.json).",
     "",
   ];
+
+  if (!process.argv.includes("--keep")) {
+    console.log("\nRemoving the test namespace and rebuilding indexes...");
+    await db.delete(namespaces).where(eq(namespaces.id, namespaceId));
+    await resetIndexes();
+  }
 
   mkdirSync("benchmarks", { recursive: true });
   writeFileSync("benchmarks/scale-results.json", JSON.stringify(report, null, 2) + "\n");
