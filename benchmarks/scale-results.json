@@ -1,0 +1,155 @@
+{
+  "date": "2026-12-06",
+  "machine": {
+    "cpuCores": 2,
+    "memoryGb": 7.8,
+    "note": "Postgres and this script share the machine"
+  },
+  "postgres": "PostgreSQL 17.12",
+  "pgvector": "0.8.7",
+  "sourceChunks": 10273,
+  "noiseStandardDeviation": 0.015,
+  "topK": 10,
+  "tiers": [
+    {
+      "chunks": 1000,
+      "insertedChunks": 1000,
+      "insertSeconds": 1,
+      "insertChunksPerSecond": 1043,
+      "modes": [
+        {
+          "mode": "semantic",
+          "queries": 200,
+          "p50Ms": 16.3,
+          "p95Ms": 33.1,
+          "p99Ms": 38.9,
+          "queriesPerSecond": 54.6,
+          "averageResults": 10
+        },
+        {
+          "mode": "keyword",
+          "queries": 200,
+          "p50Ms": 3.8,
+          "p95Ms": 6.5,
+          "p99Ms": 8.6,
+          "queriesPerSecond": 237.5,
+          "averageResults": 10
+        },
+        {
+          "mode": "hybrid",
+          "queries": 200,
+          "p50Ms": 21.6,
+          "p95Ms": 30.1,
+          "p99Ms": 38.3,
+          "queriesPerSecond": 43.9,
+          "averageResults": 10
+        }
+      ]
+    },
+    {
+      "chunks": 10000,
+      "insertedChunks": 9000,
+      "insertSeconds": 8.1,
+      "insertChunksPerSecond": 1114,
+      "modes": [
+        {
+          "mode": "semantic",
+          "queries": 200,
+          "p50Ms": 13.8,
+          "p95Ms": 20.2,
+          "p99Ms": 25.6,
+          "queriesPerSecond": 68.7,
+          "averageResults": 10
+        },
+        {
+          "mode": "keyword",
+          "queries": 200,
+          "p50Ms": 50.8,
+          "p95Ms": 70.9,
+          "p99Ms": 81.5,
+          "queriesPerSecond": 24.8,
+          "averageResults": 10
+        },
+        {
+          "mode": "hybrid",
+          "queries": 200,
+          "p50Ms": 80.1,
+          "p95Ms": 107.6,
+          "p99Ms": 127,
+          "queriesPerSecond": 14.9,
+          "averageResults": 10
+        }
+      ]
+    },
+    {
+      "chunks": 50000,
+      "insertedChunks": 40000,
+      "insertSeconds": 81,
+      "insertChunksPerSecond": 494,
+      "modes": [
+        {
+          "mode": "semantic",
+          "queries": 200,
+          "p50Ms": 14.9,
+          "p95Ms": 25.4,
+          "p99Ms": 34.1,
+          "queriesPerSecond": 61.4,
+          "averageResults": 10
+        },
+        {
+          "mode": "keyword",
+          "queries": 200,
+          "p50Ms": 142.8,
+          "p95Ms": 273.2,
+          "p99Ms": 352.9,
+          "queriesPerSecond": 6.6,
+          "averageResults": 10
+        },
+        {
+          "mode": "hybrid",
+          "queries": 200,
+          "p50Ms": 205,
+          "p95Ms": 278.5,
+          "p99Ms": 303.9,
+          "queriesPerSecond": 5.4,
+          "averageResults": 10
+        }
+      ]
+    },
+    {
+      "chunks": 100000,
+      "insertedChunks": 50000,
+      "insertSeconds": 142.3,
+      "insertChunksPerSecond": 351,
+      "modes": [
+        {
+          "mode": "semantic",
+          "queries": 200,
+          "p50Ms": 16.5,
+          "p95Ms": 26.7,
+          "p99Ms": 37.3,
+          "queriesPerSecond": 54.5,
+          "averageResults": 10
+        },
+        {
+          "mode": "keyword",
+          "queries": 200,
+          "p50Ms": 300.8,
+          "p95Ms": 515.6,
+          "p99Ms": 701.1,
+          "queriesPerSecond": 3.3,
+          "averageResults": 10
+        },
+        {
+          "mode": "hybrid",
+          "queries": 200,
+          "p50Ms": 423.1,
+          "p95Ms": 571.5,
+          "p99Ms": 655.3,
+          "queriesPerSecond": 2.6,
+          "averageResults": 10
+        }
+      ]
+    }
+  ]
+}

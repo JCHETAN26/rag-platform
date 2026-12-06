@@ -76,6 +76,48 @@ Reproduce with `bun run chat-eval`.
   the end of the request. The page shows each search as it happens in the
   meantime.
 
+### Scale and load
+
+Search latency as a namespace grows, 200 queries per mode at each size, one
+client, in-process. Full report: [benchmarks/SCALE_RESULTS.md](benchmarks/SCALE_RESULTS.md).
+Reproduce with `bun run scale-test`.
+
+| Chunks | Semantic p50 / p95 | Keyword p50 / p95 | Hybrid p50 / p95 |
+|---|---|---|---|
+| 1,000 | 16 ms / 33 ms | 4 ms / 7 ms | 22 ms / 30 ms |
+| 10,000 | 14 ms / 20 ms | 51 ms / 71 ms | 80 ms / 108 ms |
+| 50,000 | 15 ms / 25 ms | 143 ms / 273 ms | 205 ms / 279 ms |
+| 100,000 | 17 ms / 27 ms | 301 ms / 516 ms | 423 ms / 572 ms |
+
+A 60-second k6 load test of `POST /search` over HTTP against a production
+build, on the 10,273-chunk SciFact namespace. Full report:
+[benchmarks/LOAD_RESULTS.md](benchmarks/LOAD_RESULTS.md). Reproduce with
+`benchmarks/run-load-test.sh`.
+
+| Concurrent users | Semantic requests/s | Semantic p95 | Hybrid requests/s | Hybrid p95 |
+|---|---|---|---|---|
+| 1 | 41.2 | 35 ms | 13.9 | 102 ms |
+| 2 | 50.4 | 60 ms | 16.2 | 194 ms |
+| 5 | 52.1 | 148 ms | 17.4 | 425 ms |
+| 10 | 54.3 | 240 ms | 17.6 | 853 ms |
+| 25 | 55.9 | 953 ms | 17.9 | 1863 ms |
+
+- Semantic search does not slow down from 1,000 to 100,000 chunks: the HNSW
+  index keeps the median at 14 to 17 ms.
+- Keyword search grows with the corpus, and hybrid search inherits that. The
+  query ORs the question's terms, so the number of matching chunks that have
+  to be ranked grows with the corpus. The data above 10,273 chunks reuses
+  texts, which overstates this, but the trend is real and is the first thing
+  to fix for a larger corpus.
+- The knee is at 2 concurrent users, which is the number of CPU cores, shared
+  by the load generator, the server and Postgres. Throughput stops rising
+  there (about 55 requests a second semantic, 18 hybrid) and p95 then grows
+  in proportion to the number of users. No request failed at any level.
+- Deleting a large namespace leaves the HNSW index bloated. After removing
+  100,000 chunks the index was 273 MB for 10,273 vectors, Postgres stopped
+  using it, and semantic search went from 15 ms to 54 ms until the index was
+  rebuilt. The application does not rebuild it automatically.
+
 ## Screenshots
 
 | Search | Chat | Metrics |
@@ -198,10 +240,12 @@ curl -X POST localhost:3000/api/v1/namespaces/$NS/search \
 | `bun run smoke` | 23 checks against a running server and worker: auth, ingestion, all search modes, isolation between users |
 | `bun run e2e` | Playwright: sign up, create a namespace, paste and upload documents, search, metrics, API keys, sign out and back in |
 | `bun run eval` | The retrieval benchmark above |
+| `bun run scale-test` | Search latency at 1K to 100K chunks |
+| `benchmarks/run-load-test.sh` | The k6 load test (needs k6 and a production build) |
 | `bun run chat-eval` | The chat evaluation above (needs an API key and spends on it) |
 | `bun run lint`, `bun run typecheck` | Static checks |
 
-CI runs all of these except the two evaluations on every push, against a real
+CI runs the tests and static checks on every push, not the evaluations or benchmarks, against a real
 Postgres with pgvector.
 
 ## Not built
@@ -211,6 +255,8 @@ Postgres with pgvector.
 - Webhooks, and connectors that sync from other systems.
 - The rate limiter keeps its counters in memory, so it is correct for one
   server process only.
+- Nothing rebuilds the vector index after a large delete (see Scale and
+  load).
 - Chat has been evaluated against the live API and run through the browser
   test, but CI has no API key, so there it only checks the "no key
   configured" path and the unit tests with a scripted model.
