@@ -91,6 +91,8 @@ const main = async () => {
   await db
     .delete(namespaces)
     .where(and(eq(namespaces.userId, user.id), eq(namespaces.slug, "scale-test")));
+  // clear out the rows of a previous run before measuring anything
+  await db.execute(sql`VACUUM (ANALYZE) chunks`);
   const [namespace] = await db
     .insert(namespaces)
     .values({ id: newId("ns"), userId: user.id, name: "Scale test", slug: "scale-test" })
@@ -135,7 +137,10 @@ const main = async () => {
       inserted += size;
     }
     const insertSeconds = (performance.now() - insertStarted) / 1000;
-    await db.execute(sql`ANALYZE chunks`);
+    // VACUUM moves the full-text index's pending entries into the index and
+    // refreshes planner statistics, so queries are not timed against a table
+    // still settling from the bulk insert
+    await db.execute(sql`VACUUM (ANALYZE) chunks`);
 
     const [{ value: total } = { value: 0 }] = await db
       .select({ value: count() })
@@ -148,7 +153,7 @@ const main = async () => {
     const modes = [];
     for (const mode of MODES) {
       // load the model and warm the caches before timing
-      for (const query of queries.slice(0, 5)) await search({ namespaceId, query, mode, topK: 10 });
+      for (const query of queries.slice(0, 20)) await search({ namespaceId, query, mode, topK: 10 });
 
       const latencies: number[] = [];
       let returned = 0;
