@@ -12,7 +12,8 @@
 // by a second model call, so read those as a model's judgement.
 //
 // Usage: API_KEY=... NAMESPACE_ID=... bun run chat-eval [--questions N] [--label NAME] [--fresh]
-// The server's CHAT_EFFORT and CHAT_RERANK settings decide what is measured.
+// The server's CHAT_EFFORT and CHAT_RERANK settings decide what is measured;
+// set the same values for this script so the report records them.
 // Needs ANTHROPIC_API_KEY for the grader, and a running server.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
@@ -331,6 +332,9 @@ const main = async () => {
   const summary = {
     date: new Date().toISOString().slice(0, 10),
     label: LABEL || "default",
+    // the server reads the same variables, so set them for both
+    effort: process.env.CHAT_EFFORT ?? "medium",
+    rerank: process.env.CHAT_RERANK === "off" ? "off" : "on",
     chatModel: process.env.CHAT_MODEL ?? "claude-opus-5-5",
     judgeModel: JUDGE_MODEL,
     questions: inCorpus.length,
@@ -359,6 +363,7 @@ const main = async () => {
     `# Chat evaluation${LABEL ? ` (${LABEL})` : ""}`,
     "",
     `Live run against \`${summary.chatModel}\` over the SciFact namespace (5,183 abstracts), ${summary.date}.`,
+    `Settings: effort ${summary.effort}, reranking of chat searches ${summary.rerank}.`,
     `${summary.questions} SciFact test claims were asked as questions, plus ${summary.outOfCorpusQuestions} questions the corpus cannot answer.`,
     "Citation support and refusals were graded by a second model call",
     `(\`${summary.judgeModel}\`); range checks and timings are exact.`,
@@ -379,11 +384,10 @@ const main = async () => {
     `| Time to complete answer, p50 / p95 | ${seconds(summary.totalP50Ms)} / ${seconds(summary.totalP95Ms)} |`,
     "",
     "Time to first answer token covers every search round: the model deciding",
-    "what to search, the searches (reranked on the CPU), and the model reading",
-    "the results. The model finishes thinking before it writes, so the answer",
-    "text arrives close to the end. For comparison, RESULTS.md measures one",
-    "hybrid search at a median of 74 ms, and about 2.3 s with reranking, which",
-    "chat turns on.",
+    "what to search, the searches, and the model reading the results. The model",
+    "finishes thinking before it writes, so the answer text arrives close to",
+    "the end. For comparison, RESULTS.md measures one hybrid search at a median",
+    "of 74 ms, and about 2.3 s with reranking.",
     "",
     "Reproduce with `bun run chat-eval`.",
     "",
