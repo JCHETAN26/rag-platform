@@ -4,7 +4,9 @@ const WINDOW_MS = 60_000;
 
 const hits = new Map<string, number[]>();
 
-export const RATE_LIMIT_PER_MINUTE = 120;
+// RATE_LIMIT_PER_MINUTE overrides the default, for example to take the
+// limit out of the way during a load test.
+export const RATE_LIMIT_PER_MINUTE = Number(process.env.RATE_LIMIT_PER_MINUTE) || 120;
 
 export const rateLimit = (
   key: string,

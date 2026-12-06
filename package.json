@@ -16,6 +16,8 @@
     "smoke": "tsx scripts/smoke.ts",
     "eval": "tsx scripts/eval.ts",
     "chat-eval": "tsx scripts/chat-eval.ts",
+    "scale-test": "tsx scripts/scale-test.ts",
+    "load-report": "tsx scripts/load-report.ts",
     "e2e": "playwright test"
   },
   "dependencies": {
