@@ -53,8 +53,9 @@ const buildWhere = (options: SearchOptions) => {
 
 // plainto_tsquery ANDs every term, which returns nothing for most natural
 // language questions. OR-ing the terms and ranking by ts_rank_cd keeps recall.
+// Used as a FROM item, so it has to be a subquery and not a bare cast.
 const tsQuery = (query: string) =>
-  sql`replace(plainto_tsquery('english', ${query})::text, '&', '|')::tsquery`;
+  sql`(SELECT replace(plainto_tsquery('english', ${query})::text, '&', '|')::tsquery AS q) tq`;
 
 export const search = async (options: SearchOptions) => {
   const { query, mode = "semantic", topK = 10 } = options;
@@ -91,9 +92,9 @@ export const search = async (options: SearchOptions) => {
 
     if (mode === "keyword") {
       return tx.execute(sql`
-        SELECT ${COLUMNS}, ts_rank_cd(c.tsv, q) AS score
-        FROM chunks c, ${tsQuery(query)} q
-        WHERE ${where} AND c.tsv @@ q
+        SELECT ${COLUMNS}, ts_rank_cd(c.tsv, tq.q) AS score
+        FROM chunks c, ${tsQuery(query)}
+        WHERE ${where} AND c.tsv @@ tq.q
         ORDER BY score DESC, c.id
         LIMIT ${topK}
       `);
@@ -108,10 +109,10 @@ export const search = async (options: SearchOptions) => {
         LIMIT ${candidates}
       ),
       keyword AS (
-        SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.tsv, q) DESC, c.id) AS rank
-        FROM chunks c, ${tsQuery(query)} q
-        WHERE ${where} AND c.tsv @@ q
-        ORDER BY ts_rank_cd(c.tsv, q) DESC, c.id
+        SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.tsv, tq.q) DESC, c.id) AS rank
+        FROM chunks c, ${tsQuery(query)}
+        WHERE ${where} AND c.tsv @@ tq.q
+        ORDER BY ts_rank_cd(c.tsv, tq.q) DESC, c.id
         LIMIT ${candidates}
       ),
       fused AS (
