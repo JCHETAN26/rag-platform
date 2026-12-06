@@ -14,7 +14,11 @@ export const AuthForm = ({ mode }: { mode: "login" | "signup" }) => {
   const [pending, setPending] = useState(false);
   const isSignup = mode === "signup";
 
-  const submit = async (formData: FormData) => {
+  // onSubmit and not a form action: an action resets the form, which would
+  // clear the email after a wrong password
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
     setPending(true);
     setError(null);
     const email = String(formData.get("email"));
@@ -43,7 +47,7 @@ export const AuthForm = ({ mode }: { mode: "login" | "signup" }) => {
         <h1 className="text-lg font-semibold tracking-tight">
           {isSignup ? "Create your account" : "Sign in"}
         </h1>
-        <form action={submit} className="mt-5 flex flex-col gap-4">
+        <form onSubmit={submit} className="mt-5 flex flex-col gap-4">
           {isSignup && (
             <Label text="Name">
               <Input name="name" required autoComplete="name" />
