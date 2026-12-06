@@ -13,7 +13,7 @@
 //
 // Usage: API_KEY=... NAMESPACE_ID=... bun run chat-eval [--questions N]
 // Needs ANTHROPIC_API_KEY for the grader, and a running server.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { inArray } from "drizzle-orm";
@@ -174,6 +174,35 @@ ${passages || "(the answer cites no passages)"}
   return message.parsed_output;
 };
 
+/** The grader occasionally returns output that does not parse; ask again. */
+const gradeWithRetry = async (run: Run): Promise<Grade> => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await grade(run);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      console.log(`  grader failed (${error instanceof Error ? error.message.slice(0, 80) : error}), retrying`);
+    }
+  }
+};
+
+// Finished questions are kept on disk, so a run that stops part-way can be
+// continued without asking (and paying for) the same questions again.
+// Pass --fresh to start over.
+const PROGRESS = ".cache/chat-eval-progress.json";
+const progress: Record<string, unknown> =
+  !process.argv.includes("--fresh") && existsSync(PROGRESS)
+    ? JSON.parse(readFileSync(PROGRESS, "utf8"))
+    : {};
+const once = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+  if (key in progress) return progress[key] as T;
+  const value = await work();
+  progress[key] = value;
+  mkdirSync(".cache", { recursive: true });
+  writeFileSync(PROGRESS, JSON.stringify(progress));
+  return value;
+};
+
 const percentile = (values: number[], p: number) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
@@ -226,24 +255,28 @@ const main = async () => {
 
   const inCorpus: (Run & { grade: Grade; citedRelevant: boolean; outOfRange: number[] })[] = [];
   for (const [i, { question, relevant }] of questions.entries()) {
-    const run = await ask(question);
-    const numbers = citedNumbers(run.answer);
-    const outOfRange = numbers.filter((n) => !run.sources.some((source) => source.n === n));
-    const corpusIds = await citedCorpusIds(run);
-    const citedRelevant = [...relevant].some((id) => corpusIds.has(id));
-    const result = { ...run, grade: await grade(run), citedRelevant, outOfRange };
+    const result = await once(question, async () => {
+      const run = await ask(question);
+      const numbers = citedNumbers(run.answer);
+      const outOfRange = numbers.filter((n) => !run.sources.some((source) => source.n === n));
+      const corpusIds = await citedCorpusIds(run);
+      const citedRelevant = [...relevant].some((id) => corpusIds.has(id));
+      return { ...run, grade: await gradeWithRetry(run), citedRelevant, outOfRange };
+    });
     inCorpus.push(result);
     console.log(
-      `[${i + 1}/${questions.length}] ${seconds(run.totalMs)}, ${run.searches} searches, ${numbers.length} citations, ` +
+      `[${i + 1}/${questions.length}] ${seconds(result.totalMs)}, ${result.searches} searches, ${citedNumbers(result.answer).length} citations, ` +
         `${result.grade.statements.filter((c) => c.verdict !== "supported").length} of ${result.grade.statements.length} statements not fully supported` +
-        (run.error ? `, ERROR ${run.error}` : ""),
+        (result.error ? `, ERROR ${result.error}` : ""),
     );
   }
 
   const outOfCorpus: (Run & { grade: Grade })[] = [];
   for (const question of OUT_OF_CORPUS) {
-    const run = await ask(question);
-    const result = { ...run, grade: await grade(run) };
+    const result = await once(question, async () => {
+      const run = await ask(question);
+      return { ...run, grade: await gradeWithRetry(run) };
+    });
     outOfCorpus.push(result);
     console.log(
       `[out of corpus] declined=${result.grade.declined} outside=${result.grade.usedOutsideKnowledge} :: ${question}`,
