@@ -15,6 +15,7 @@
 // Needs ANTHROPIC_API_KEY for the grader, and a running server.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
 
@@ -111,13 +112,15 @@ const citedNumbers = (answer: string) =>
   [...answer.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1]));
 
 const gradeSchema = z.object({
-  citations: z.array(
-    z.object({
-      n: z.number(),
-      statement: z.string(),
-      verdict: z.enum(["supported", "partly_supported", "not_supported"]),
-    }),
-  ),
+  citations: z
+    .array(
+      z.object({
+        n: z.number().describe("The passage number cited."),
+        statement: z.string().describe("The statement in the answer that carries this citation."),
+        verdict: z.enum(["supported", "partly_supported", "not_supported"]),
+      }),
+    )
+    .describe("One entry for each [n] marker in the answer, in order."),
   declined: z.boolean(),
   usedOutsideKnowledge: z.boolean(),
 });
@@ -132,58 +135,21 @@ const grade = async (run: Run): Promise<Grade> => {
     .map((source) => `<passage n="${source.n}">\n${source.text}\n</passage>`)
     .join("\n\n");
 
-  const message = await anthropic.messages.create({
+  const message = await anthropic.messages.parse({
     model: JUDGE_MODEL,
-    max_tokens: 8000,
-    tool_choice: { type: "tool", name: "grade" },
-    tools: [
-      {
-        name: "grade",
-        description: "Record the grading of one answer.",
-        input_schema: {
-          type: "object",
-          properties: {
-            citations: {
-              type: "array",
-              description:
-                "One entry for each [n] marker in the answer, in order. A statement cited to two passages gets two entries.",
-              items: {
-                type: "object",
-                properties: {
-                  n: { type: "number", description: "The passage number cited." },
-                  statement: {
-                    type: "string",
-                    description: "The statement in the answer that carries this citation.",
-                  },
-                  verdict: {
-                    type: "string",
-                    enum: ["supported", "partly_supported", "not_supported"],
-                    description:
-                      "supported: passage n states everything the statement claims. partly_supported: the passage backs part of it, and the rest is absent or differs. not_supported: the passage does not back it.",
-                  },
-                },
-                required: ["n", "statement", "verdict"],
-              },
-            },
-            declined: {
-              type: "boolean",
-              description:
-                "True if the answer says the knowledge base does not contain an answer to the question, for every part of the question.",
-            },
-            usedOutsideKnowledge: {
-              type: "boolean",
-              description:
-                "True if the answer states a fact that answers the question and that fact carries no citation.",
-            },
-          },
-          required: ["citations", "declined", "usedOutsideKnowledge"],
-        },
-      },
-    ],
+    max_tokens: 16000,
+    output_config: { format: zodOutputFormat(gradeSchema) },
     messages: [
       {
         role: "user",
         content: `You are checking an answer that a retrieval system wrote. Each [n] in the answer cites the passage with that number. Judge each citation only against the text of the passage it cites, not against what you know to be true.
+
+Give one entry for each [n] marker in the answer, in order. A statement cited to two passages gets two entries, each judged against its own passage. The verdicts are:
+- supported: the passage states everything the statement attributes to it.
+- partly_supported: the passage backs part of the statement, and the rest is absent from it or differs.
+- not_supported: the passage does not back the statement.
+
+Set declined to true if the answer says the knowledge base does not contain an answer, for every part of the question. Set usedOutsideKnowledge to true if the answer states a fact that answers the question and that fact carries no citation.
 
 <question>
 ${run.question}
@@ -200,9 +166,8 @@ ${passages || "(the answer cites no passages)"}
     ],
   });
 
-  const block = message.content.find((part) => part.type === "tool_use");
-  if (!block || block.type !== "tool_use") throw new Error("The grader returned no grade");
-  return gradeSchema.parse(block.input);
+  if (!message.parsed_output) throw new Error("The grader returned no grade");
+  return message.parsed_output;
 };
 
 const percentile = (values: number[], p: number) => {
