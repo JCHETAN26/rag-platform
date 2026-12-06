@@ -8,6 +8,7 @@ const searchSchema = z.object({
   mode: z.enum(["semantic", "keyword", "hybrid"]).default("semantic"),
   topK: z.number().int().min(1).max(100).default(10),
   minScore: z.number().min(0).max(1).optional(),
+  keywordWeight: z.number().min(0).max(1).optional(),
   rerank: z
     .union([
       z.boolean(),

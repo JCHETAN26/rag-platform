@@ -23,6 +23,11 @@ export type SearchOptions = {
    * `candidates` chunks (default 30) and the best `topK` are returned.
    */
   rerank?: boolean | { candidates?: number };
+  /**
+   * hybrid mode only: share of the fused score given to the keyword ranking,
+   * 0 (semantic only) to 1 (keyword only). Defaults to DEFAULT_KEYWORD_WEIGHT.
+   */
+  keywordWeight?: number;
   filter?: {
     documentId?: string;
     /** chunks whose metadata contains every given key/value pair */
@@ -45,6 +50,18 @@ export type SearchResult = {
 
 // Standard reciprocal rank fusion constant.
 const RRF_K = 60;
+
+// Chosen on the SciFact train split (`bun run eval --tune`), not the test
+// split the published numbers come from.
+export const DEFAULT_KEYWORD_WEIGHT = Number(process.env.KW_WEIGHT ?? 0.5);
+
+// temporary: which Postgres ranking function the keyword side uses
+const kwRank = (q: SQL) =>
+  process.env.KW_RANK === "rank"
+    ? sql`ts_rank(c.tsv, ${q}, 1)`
+    : process.env.KW_RANK === "rank0"
+      ? sql`ts_rank(c.tsv, ${q})`
+      : sql`ts_rank_cd(c.tsv, ${q})`;
 
 const COLUMNS = sql`c.id, c.document_id AS "documentId", c.sequence_number AS "sequenceNumber", c.page_number AS "pageNumber", c.text, c.metadata`;
 
@@ -89,6 +106,7 @@ export const search = async (options: SearchOptions) => {
   }
 
   const where = buildWhere(options);
+  const keywordWeight = options.keywordWeight ?? DEFAULT_KEYWORD_WEIGHT;
   // each side of a hybrid search fetches more than topK so fusion has
   // candidates that only one side ranked highly
   const candidates = Math.max(topK * 3, 30);
@@ -111,7 +129,7 @@ export const search = async (options: SearchOptions) => {
 
     if (mode === "keyword") {
       return tx.execute(sql`
-        SELECT ${COLUMNS}, ts_rank_cd(c.tsv, tq.q) AS score
+        SELECT ${COLUMNS}, ${kwRank(sql`tq.q`)} AS score
         FROM chunks c, ${tsQuery(query)}
         WHERE ${where} AND c.tsv @@ tq.q
         ORDER BY score DESC, c.id
@@ -128,16 +146,17 @@ export const search = async (options: SearchOptions) => {
         LIMIT ${candidates}
       ),
       keyword AS (
-        SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.tsv, tq.q) DESC, c.id) AS rank
+        SELECT c.id, row_number() OVER (ORDER BY ${kwRank(sql`tq.q`)} DESC, c.id) AS rank
         FROM chunks c, ${tsQuery(query)}
         WHERE ${where} AND c.tsv @@ tq.q
-        ORDER BY ts_rank_cd(c.tsv, tq.q) DESC, c.id
+        ORDER BY ${kwRank(sql`tq.q`)} DESC, c.id
         LIMIT ${candidates}
       ),
       fused AS (
         SELECT
           COALESCE(s.id, k.id) AS id,
-          COALESCE(1.0 / (${RRF_K} + s.rank), 0) + COALESCE(1.0 / (${RRF_K} + k.rank), 0) AS score
+          COALESCE(${1 - keywordWeight}::float8 / (${RRF_K} + s.rank), 0)
+            + COALESCE(${keywordWeight}::float8 / (${RRF_K} + k.rank), 0) AS score
         FROM semantic s
         FULL OUTER JOIN keyword k ON s.id = k.id
       )

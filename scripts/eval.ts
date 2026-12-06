@@ -6,6 +6,7 @@
 // and queries go through the same search function.
 //
 // Usage: bun run eval [--docs N] [--queries N]
+//        bun run eval --tune   (sweep the hybrid keyword weight on the train split)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
@@ -35,7 +36,7 @@ const arg = (name: string) => {
 type CorpusDoc = { _id: string; title: string; text: string };
 type Query = { _id: string; text: string };
 
-const loadDataset = async () => {
+const loadDataset = async (split: "test" | "train" = "test") => {
   const dir = `${CACHE}/scifact`;
   if (!existsSync(`${dir}/corpus.jsonl`)) {
     mkdirSync(CACHE, { recursive: true });
@@ -54,7 +55,7 @@ const loadDataset = async () => {
 
   // query id -> relevant corpus ids
   const qrels = new Map<string, Set<string>>();
-  for (const line of readFileSync(`${dir}/qrels/test.tsv`, "utf8").split("\n").slice(1)) {
+  for (const line of readFileSync(`${dir}/qrels/${split}.tsv`, "utf8").split("\n").slice(1)) {
     const [queryId, corpusId, score] = line.trim().split("\t");
     if (!queryId || !corpusId || Number(score) <= 0) continue;
     if (!qrels.has(queryId)) qrels.set(queryId, new Set());
@@ -226,7 +227,27 @@ const evaluate = async (
   };
 };
 
+// Picks the hybrid keyword weight on the train split, so the test split
+// numbers are not tuned on the queries they are measured on.
+const tune = async () => {
+  const dataset = await loadDataset("train");
+  const namespace = await getNamespace("eval-scifact");
+  const limit = arg("queries");
+  const queries = limit ? dataset.queries.slice(0, limit) : dataset.queries;
+  console.log(`Train split: ${queries.length} queries`);
+  for (const keywordWeight of [0, 0.1, 0.2, 0.3, 0.4, 0.5]) {
+    const row = await evaluate(namespace.id, queries, dataset.qrels, {
+      name: `hybrid w=${keywordWeight}`,
+      options: { mode: "hybrid", keywordWeight },
+    });
+    console.log(`${row.name}\tnDCG@10 ${(row.ndcgAt10 * 100).toFixed(1)}\tRecall@10 ${(row.recallAt10 * 100).toFixed(1)}`);
+  }
+  const kw = await evaluate(namespace.id, queries, dataset.qrels, CONFIGS[0]!);
+  console.log(`keyword\tnDCG@10 ${(kw.ndcgAt10 * 100).toFixed(1)}\tRecall@10 ${(kw.recallAt10 * 100).toFixed(1)}`);
+};
+
 const main = async () => {
+  if (process.argv.includes("--tune")) return tune();
   const dataset = await loadDataset();
   const docLimit = arg("docs");
   const queryLimit = arg("queries");
