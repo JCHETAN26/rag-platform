@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 
 import type { SearchOptions } from "@/engine/search";
 import { closeDb, db } from "@/db/client";
@@ -96,7 +96,7 @@ const ingest = async (namespaceId: string, corpus: CorpusDoc[]) => {
   const todo = corpus.filter((d) => !done.has(d._id));
   if (todo.length === 0) {
     console.log(`Corpus already ingested (${corpus.length} documents)`);
-    return null;
+    return false;
   }
 
   console.log(`Ingesting ${todo.length} documents...`);
@@ -119,8 +119,36 @@ const ingest = async (namespaceId: string, corpus: CorpusDoc[]) => {
       console.log(`  ${i + 1}/${todo.length} (${rate.toFixed(1)} docs/s)`);
     }
   }
-  const seconds = (performance.now() - started) / 1000;
-  return { documents: todo.length, seconds, docsPerSecond: todo.length / seconds };
+  return true;
+};
+
+// Read from the stored documents, so the figures survive a resumed run.
+const ingestionStats = async (namespaceId: string) => {
+  const [row] = (await db.execute(sql`
+    SELECT
+      count(*)::int AS documents,
+      extract(epoch FROM max(completed_at) - min(processing_at)) AS seconds,
+      avg((stats->>'embedMs')::float) AS "avgEmbedMs",
+      avg((stats->>'chunkMs')::float) AS "avgChunkMs",
+      avg((stats->>'storeMs')::float) AS "avgStoreMs"
+    FROM documents
+    WHERE namespace_id = ${namespaceId} AND status = 'COMPLETED'
+  `)) as unknown as {
+    documents: number;
+    seconds: number;
+    avgEmbedMs: number;
+    avgChunkMs: number;
+    avgStoreMs: number;
+  }[];
+  const seconds = Number(row!.seconds);
+  return {
+    documents: row!.documents,
+    seconds,
+    docsPerSecond: row!.documents / seconds,
+    avgChunkMs: Number(row!.avgChunkMs),
+    avgEmbedMs: Number(row!.avgEmbedMs),
+    avgStoreMs: Number(row!.avgStoreMs),
+  };
 };
 
 const percentile = (values: number[], p: number) => {
@@ -216,7 +244,8 @@ const main = async () => {
   }
 
   const namespace = await getNamespace(partial ? `eval-scifact-${corpus.length}` : "eval-scifact");
-  const ingestion = await ingest(namespace.id, corpus);
+  await ingest(namespace.id, corpus);
+  const ingestion = await ingestionStats(namespace.id);
 
   const [{ value: totalChunks } = { value: 0 }] = await db
     .select({ value: count() })
@@ -264,11 +293,7 @@ const main = async () => {
     `- Rerank model: \`${report.rerankModel}\``,
     `- Machine: ${report.machine}`,
     `- Date: ${report.date}`,
-    ...(ingestion
-      ? [
-          `- Ingestion: ${ingestion.documents} documents in ${ingestion.seconds.toFixed(0)} s (${ingestion.docsPerSecond.toFixed(1)} documents/s)`,
-        ]
-      : []),
+    `- Ingestion: ${ingestion.documents} documents in ${ingestion.seconds.toFixed(0)} s, one at a time (${ingestion.docsPerSecond.toFixed(1)} documents/s). Per document: ${ingestion.avgChunkMs.toFixed(1)} ms chunking, ${ingestion.avgEmbedMs.toFixed(0)} ms embedding, ${ingestion.avgStoreMs.toFixed(0)} ms storing.`,
     "",
     "Quality metrics are percentages, measured per document. Latency is the",
     "full search call: query embedding, database query and reranking.",
@@ -279,6 +304,7 @@ const main = async () => {
     "",
   ].join("\n");
 
+  mkdirSync("eval", { recursive: true });
   const suffix = partial ? "-partial" : "";
   writeFileSync(`eval/results${suffix}.json`, JSON.stringify(report, null, 2) + "\n");
   writeFileSync(`eval/RESULTS${suffix}.md`, markdown);
