@@ -43,7 +43,7 @@ export default function () {
 
 export function handleSummary(data) {
   return {
-    [`benchmarks/load-${VUS}-users.json`]: JSON.stringify(
+    [`benchmarks/load-${MODE}-${VUS}-users.json`]: JSON.stringify(
       { users: VUS, mode: MODE, duration: options.duration, ...data },
       null,
       2,

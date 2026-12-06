@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the k6 load test against /search at several concurrency levels and
-# writes benchmarks/load-*-users.json and benchmarks/LOAD_RESULTS.md.
+# writes benchmarks/load-<mode>-<users>-users.json and benchmarks/LOAD_RESULTS.md.
 #
 # Before running:
 #   1. bun run eval                      # builds the SciFact namespace
@@ -16,13 +16,15 @@ cd "$(dirname "$0")/.."
 : "${API_KEY:?Set API_KEY}"
 : "${NAMESPACE_ID:?Set NAMESPACE_ID}"
 export BASE_URL="${BASE_URL:-http://localhost:3000}"
-export MODE="${MODE:-hybrid}"
 export DURATION="${DURATION:-60s}"
 LEVELS="${LEVELS:-1 2 5 10 25}"
+MODES="${MODES:-hybrid semantic}"
 
-for users in $LEVELS; do
-  echo "== $users concurrent users for $DURATION"
-  VUS="$users" k6 run --quiet benchmarks/load-test.js
+for mode in $MODES; do
+  for users in $LEVELS; do
+    echo "== $mode search, $users concurrent users for $DURATION"
+    MODE="$mode" VUS="$users" k6 run --quiet benchmarks/load-test.js
+  done
 done
 
-LEVELS="$LEVELS" bun run load-report
+LEVELS="$LEVELS" MODES="$MODES" bun run load-report
