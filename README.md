@@ -137,6 +137,9 @@ build, on the 10,273-chunk SciFact namespace. Full report:
 - **Chat** that answers from the namespace with numbered citations. The model
   calls a `search` tool and an `expand` tool (neighbouring chunks) in a loop,
   and the answer streams to the browser.
+- **MCP server**: every namespace is a Model Context Protocol endpoint with
+  `search`, `expand` and `ask` tools, for use from Claude Code and other MCP
+  clients.
 - **Auth**: email and password sessions for the dashboard, hashed API keys
   for the API, per-key rate limiting (120 requests a minute).
 - **Metrics**: every search logs its embedding, database, rerank and total
@@ -228,16 +231,43 @@ curl -X POST localhost:3000/api/v1/namespaces/$NS/search \
 | `GET, POST /namespaces/:id/documents` | List documents, or ingest text or a file (returns `202`) |
 | `GET, DELETE /namespaces/:id/documents/:documentId` | Read status and timings, or delete |
 | `POST /namespaces/:id/search` | Search. Options: `mode`, `topK`, `minScore`, `rerank`, `keywordWeight`, `filter` |
+| `POST /namespaces/:id/mcp` | Model Context Protocol server for the namespace (see below) |
 | `POST /namespaces/:id/chat` | Chat, streamed as newline-delimited JSON events |
 | `GET /namespaces/:id/metrics` | Document counts and search latency percentiles |
 | `GET, POST /api-keys`, `DELETE /api-keys/:id` | Manage API keys (creating and deleting need a login session) |
+
+## MCP server
+
+Each namespace is also a [Model Context Protocol](https://modelcontextprotocol.io)
+server, so an MCP client such as Claude Code or Claude Desktop can search it
+directly. The endpoint is `POST /api/v1/namespaces/:id/mcp` (Streamable HTTP),
+and it takes the same API keys as the REST API.
+
+| Tool | What it does |
+|---|---|
+| `search` | Returns the most relevant passages. Options: `mode`, `topK`, `rerank` |
+| `expand` | Returns the passages around a search result in the same document |
+| `ask` | Answers a question from the namespace with numbered citations and the cited passages. Listed only when `ANTHROPIC_API_KEY` is set |
+
+To add it to Claude Code:
+
+```bash
+claude mcp add --transport http my-docs \
+  https://<your-host>/api/v1/namespaces/<namespace-id>/mcp \
+  --header "Authorization: Bearer <api-key>"
+```
+
+The server is stateless: every request is answered on its own, so there are
+no sessions to store and it works behind a load balancer without sticky
+routing. Tool results carry both readable text and structured content with
+an output schema.
 
 ## Tests
 
 | Command | What it does |
 |---|---|
-| `bun run test` | 22 unit tests: chunking, parsing, rate limiting, the chat loop |
-| `bun run smoke` | 23 checks against a running server and worker: auth, ingestion, all search modes, isolation between users |
+| `bun run test` | 28 unit tests: chunking, parsing, rate limiting, the chat loop, the MCP server |
+| `bun run smoke` | 27 checks against a running server and worker: auth, ingestion, all search modes, the MCP endpoint through a real MCP client, isolation between users |
 | `bun run e2e` | Playwright: sign up, create a namespace, paste and upload documents, search, metrics, API keys, sign out and back in |
 | `bun run eval` | The retrieval benchmark above |
 | `bun run scale-test` | Search latency at 1K to 100K chunks |
