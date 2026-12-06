@@ -43,9 +43,9 @@ What the numbers say:
 
 ## Screenshots
 
-| Search | Metrics |
-|---|---|
-| ![Search playground](docs/search.png) | ![Metrics page](docs/metrics.png) |
+| Search | Chat | Metrics |
+|---|---|---|
+| ![Search playground](docs/search.png) | ![Chat with citations](docs/chat.png) | ![Metrics page](docs/metrics.png) |
 
 ## Features
 
@@ -175,5 +175,6 @@ Postgres with pgvector.
 - Webhooks, and connectors that sync from other systems.
 - The rate limiter keeps its counters in memory, so it is correct for one
   server process only.
-- Chat is covered by unit tests with a scripted model. It has not been run
-  against the live API, because no API key was available while building it.
+- Chat has been run against the live API by hand and through the browser
+  test, but CI has no API key, so there it only checks the "no key
+  configured" path and the unit tests with a scripted model.
