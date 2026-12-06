@@ -1,6 +1,7 @@
 # Chat evaluation
 
 Live run against `claude-opus-5-5` over the SciFact namespace (5,183 abstracts), 2026-12-06.
+Settings: effort medium, reranking of chat searches on.
 30 SciFact test claims were asked as questions, plus 5 questions the corpus cannot answer.
 Citation support and refusals were graded by a second model call
 (`claude-opus-5-5`); range checks and timings are exact.
@@ -21,10 +22,9 @@ Citation support and refusals were graded by a second model call
 | Time to complete answer, p50 / p95 | 16.3 s / 33.3 s |
 
 Time to first answer token covers every search round: the model deciding
-what to search, the searches (reranked on the CPU), and the model reading
-the results. The model finishes thinking before it writes, so the answer
-text arrives close to the end. For comparison, RESULTS.md measures one
-hybrid search at a median of 74 ms, and about 2.3 s with reranking, which
-chat turns on.
+what to search, the searches, and the model reading the results. The model
+finishes thinking before it writes, so the answer text arrives close to
+the end. For comparison, RESULTS.md measures one hybrid search at a median
+of 74 ms, and about 2.3 s with reranking.
 
 Reproduce with `bun run chat-eval`.

@@ -48,23 +48,33 @@ corpus: 30 SciFact test claims asked as questions, plus 5 questions the
 corpus cannot answer. Full report: [eval/CHAT_RESULTS.md](eval/CHAT_RESULTS.md).
 Reproduce with `bun run chat-eval`.
 
-| Check | Result |
-|---|---|
-| Citation markers pointing at a passage the model was not shown | 0 of 132 |
-| Cited statements fully supported by their cited passages | 99 of 104 (95.2%), 5 partly, 0 unsupported |
-| Answers citing a document SciFact labels relevant | 23 of 30 (76.7%) |
-| Out-of-corpus questions declined without outside knowledge | 5 of 5 |
-| Time to first progress event (the first search shown), p50 / p95 | 2.4 s / 5.9 s |
-| Time to first answer token, p50 / p95 | 16.3 s / 33.3 s |
-| Time to complete answer, p50 / p95 | 16.3 s / 33.3 s |
+| Check | Default | Fast |
+|---|---|---|
+| Settings | reranking on, medium effort | reranking off, low effort |
+| Citation markers pointing at a passage the model was not shown | 0 of 132 | 0 of 110 |
+| Cited statements fully supported by their cited passages | 99 of 104 (95.2%) | 83 of 90 (92.2%) |
+| Cited statements partly supported / not supported | 5 / 0 | 6 / 1 |
+| Answers citing a document SciFact labels relevant | 23 of 30 (76.7%) | 21 of 30 (70.0%) |
+| Out-of-corpus questions declined without outside knowledge | 5 of 5 | 5 of 5 |
+| Searches per answer (average) | 2.5 | 1.4 |
+| Time to first progress event, p50 / p95 | 2.4 s / 5.9 s | 2.3 s / 6.0 s |
+| Time to first answer token, p50 / p95 | 16.3 s / 33.3 s | 8.9 s / 17.3 s |
+| Time to complete answer, p50 / p95 | 16.3 s / 33.3 s | 9.1 s / 17.3 s |
 
+- The fast settings (`CHAT_RERANK=off CHAT_EFFORT=low`) cut the median time
+  to an answer by 44% and the 95th percentile by 48%. Report:
+  [eval/CHAT_RESULTS-fast.md](eval/CHAT_RESULTS-fast.md).
+- Quality was slightly lower on every measure with the fast settings, but
+  with 30 questions a gap of two answers is not enough to tell the two
+  apart. The defaults are unchanged.
+- The two settings were changed together, so this run does not show how
+  much of the saving comes from each.
 - The range check and the timings are exact. Support and refusals were
   graded by a second model call, so they are a model's judgement, and the
-  grader declined to grade 2 of the 35 answers.
-- An answer takes 2.5 searches on average. Each search is reranked on the
-  CPU (about 2 s), and the model thinks before it writes, so the answer text
-  arrives close to the end of the request. The page shows each search as it
-  happens in the meantime.
+  grader declined to grade 2 of the 35 answers in each run.
+- The model thinks before it writes, so the answer text arrives close to
+  the end of the request. The page shows each search as it happens in the
+  meantime.
 
 ## Screenshots
 
