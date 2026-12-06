@@ -1,14 +1,9 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { inArray } from "drizzle-orm";
 import { z } from "zod";
 
-import type { ChatChunk, ChatEvent } from "@/engine/chat";
-import { db } from "@/db/client";
-import { documents } from "@/db/schema";
-import type { ChatEffort } from "@/engine/chat";
-import { CHAT_EFFORTS, DEFAULT_CHAT_MODEL, runChat } from "@/engine/chat";
-import { expandChunk, search } from "@/engine/search";
+import type { ChatEvent } from "@/engine/chat";
+import { runChat } from "@/engine/chat";
 import { ApiError, getOwnedNamespace, parseBody, withAuth } from "@/lib/api";
+import { chatConfigured, createChatRuntime, describeChatError } from "@/lib/chat-runtime";
 
 // a multi-step answer can take a while
 export const maxDuration = 300;
@@ -28,38 +23,6 @@ const chatSchema = z.object({
     }),
 });
 
-type Chunk = Omit<ChatChunk, "documentName">;
-
-const withDocumentNames = async (chunks: Chunk[]): Promise<ChatChunk[]> => {
-  if (chunks.length === 0) return [];
-  const rows = await db
-    .select({ id: documents.id, name: documents.name })
-    .from(documents)
-    .where(inArray(documents.id, [...new Set(chunks.map((c) => c.documentId))]));
-  const names = new Map(rows.map((row) => [row.id, row.name]));
-  return chunks.map((chunk) => ({
-    id: chunk.id,
-    documentId: chunk.documentId,
-    documentName: names.get(chunk.documentId) ?? null,
-    sequenceNumber: chunk.sequenceNumber,
-    pageNumber: chunk.pageNumber,
-    text: chunk.text,
-  }));
-};
-
-const describeError = (error: unknown) => {
-  if (error instanceof Anthropic.AuthenticationError) {
-    return "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.";
-  }
-  if (error instanceof Anthropic.RateLimitError) {
-    return "The model is rate limited right now. Try again in a moment.";
-  }
-  if (error instanceof Anthropic.APIError) {
-    return "The model request failed. Try again.";
-  }
-  return "Something went wrong while answering.";
-};
-
 /**
  * Streams newline-delimited JSON events: the searches the model runs, the
  * numbered sources it read, the answer text as it is written, then `done`.
@@ -69,20 +32,14 @@ export const POST = withAuth<{ namespaceId: string }>(
     const namespace = await getOwnedNamespace(params.namespaceId, userId);
     const { messages } = await parseBody(req, chatSchema);
 
-    if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
+    if (!chatConfigured()) {
       throw new ApiError(
         "not_configured",
         "Chat needs an Anthropic API key. Set ANTHROPIC_API_KEY and restart the server. Search works without it.",
       );
     }
 
-    const client = new Anthropic();
-    // Both settings trade answer latency against quality; eval/CHAT_RESULTS.md
-    // has the measurements behind the defaults.
-    const effort = CHAT_EFFORTS.find((e) => e === process.env.CHAT_EFFORT) as
-      | ChatEffort
-      | undefined;
-    const rerankSearches = process.env.CHAT_RERANK !== "off";
+    const runtime = createChatRuntime({ namespaceId: namespace.id, signal: req.signal });
     const encoder = new TextEncoder();
 
     const body = new ReadableStream<Uint8Array>({
@@ -98,40 +55,11 @@ export const POST = withAuth<{ namespaceId: string }>(
         };
 
         try {
-          await runChat({
-            history: messages,
-            model: process.env.CHAT_MODEL || DEFAULT_CHAT_MODEL,
-            effort,
-            emit,
-            deps: {
-              stream: (request) =>
-                client.beta.messages.stream(request, { signal: req.signal }),
-              search: async (query) =>
-                withDocumentNames(
-                  (
-                    await search({
-                      namespaceId: namespace.id,
-                      query,
-                      mode: "hybrid",
-                      topK: 6,
-                      rerank: rerankSearches,
-                    })
-                  ).results,
-                ),
-              expand: async (documentId, sequenceNumber) =>
-                withDocumentNames(
-                  await expandChunk({
-                    namespaceId: namespace.id,
-                    documentId,
-                    sequenceNumber,
-                  }),
-                ),
-            },
-          });
+          await runChat({ history: messages, emit, ...runtime });
         } catch (error) {
           if (!req.signal.aborted) {
             console.error("[chat]", error);
-            emit({ type: "error", message: describeError(error) });
+            emit({ type: "error", message: describeChatError(error) });
           }
         } finally {
           if (open) controller.close();

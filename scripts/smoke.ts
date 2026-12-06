@@ -1,6 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- responses are untyped JSON */
 // End-to-end check against a running server and worker.
 // Usage: API_KEY=... NAMESPACE_ID=... bun run smoke
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const KEY = process.env.API_KEY;
 const NS = process.env.NAMESPACE_ID;
@@ -149,6 +152,48 @@ const main = async () => {
     body: badForm,
   });
   check("rejects an unsupported file type", badUpload.status === 400);
+
+  // the same retrieval over the Model Context Protocol, with a real client
+  const mcpUrl = new URL(`${BASE}/api/v1/namespaces/${NS}/mcp`);
+  const mcp = new Client({ name: "smoke", version: "0.0.0" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(mcpUrl, {
+      requestInit: { headers: { Authorization: `Bearer ${KEY}` } },
+    }),
+  );
+  const tools = (await mcp.listTools()).tools.map((tool) => tool.name);
+  check(
+    "MCP lists the search and expand tools",
+    tools.includes("search") && tools.includes("expand"),
+    tools,
+  );
+  const mcpSearch: any = await mcp.callTool({
+    name: "search",
+    arguments: { query: "INV-4471", mode: "keyword", topK: 3 },
+  });
+  const hit = mcpSearch.structuredContent?.results?.[0];
+  check(
+    "MCP search finds the exact code",
+    hit?.documentId === ids["billing-help"] && mcpSearch.content?.[0]?.text?.includes("INV-4471"),
+    mcpSearch,
+  );
+  const mcpExpand: any = await mcp.callTool({
+    name: "expand",
+    arguments: { documentId: hit?.documentId, sequenceNumber: hit?.sequenceNumber },
+  });
+  check(
+    "MCP expand returns the passage's neighbourhood",
+    mcpExpand.structuredContent?.passages?.some((p: any) => p.documentId === hit?.documentId) === true,
+    mcpExpand,
+  );
+  await mcp.close();
+
+  const mcpUnauth = await fetch(mcpUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  check("MCP rejects a request without an API key", mcpUnauth.status === 401, mcpUnauth.status);
 
   const other = await call("POST", `/namespaces/ns_doesnotexist/search`, { query: "x" });
   check("unknown namespace is not found", other.status === 404, other);
