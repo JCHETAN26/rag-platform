@@ -12,7 +12,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src"
+    "test": "bun test src",
+    "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
