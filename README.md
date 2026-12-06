@@ -1,53 +1,173 @@
 # rag-platform (working name)
 
-A retrieval-augmented generation backend: ingest documents into a namespace,
-then search them over an API.
+A retrieval-augmented generation platform: create a namespace, ingest
+documents into it, search them, and chat with them. It has a REST API with
+API keys and a dashboard with login.
 
-Status: early. Text ingestion and search are implemented; file parsing,
-reranking, chat, login and the dashboard are not built yet.
+Everything except chat runs with no external service and no API key:
+Postgres is the vector store, the full-text index and the job queue, and the
+embedding and reranking models run on the CPU.
+
+## Measured results
+
+Retrieval quality and latency on [BEIR SciFact](https://github.com/beir-cellar/beir)
+(5,183 scientific abstracts, 300 test queries), on a 2-core Codespace with no
+GPU. Full report: [eval/RESULTS.md](eval/RESULTS.md). Reproduce with
+`bun run eval`.
+
+| Search mode | nDCG@10 | Recall@10 | MRR@10 | Hit rate@10 | p50 latency | p95 latency |
+|---|---|---|---|---|---|---|
+| keyword | 59.8 | 73.0 | 56.5 | 75.0 | 38 ms | 62 ms |
+| semantic | 70.7 | 82.3 | 67.6 | 83.0 | 18 ms | 39 ms |
+| hybrid | 70.8 | 82.5 | 67.5 | 83.7 | 74 ms | 110 ms |
+| hybrid + rerank | 70.7 | 82.8 | 67.3 | 84.3 | 2303 ms | 3036 ms |
+
+Ingestion of the 5,183 documents (10,273 chunks) ran at 4.3 documents a
+second on the same machine, with embedding taking 209 ms of each document.
+
+What the numbers say:
+
+- Semantic search scores 70.7 nDCG@10, in line with the roughly 71 commonly
+  reported for `bge-small-en-v1.5` on SciFact. That checks the chunking,
+  embedding and index code end to end.
+- Hybrid search matches semantic search on this dataset and does not beat
+  it: the differences are within a few queries out of 300. Postgres
+  full-text ranking has no inverse document frequency, so it is a weaker
+  keyword ranker than BM25, and the fusion weights it at 20%.
+- The keyword ranking function and the fusion weight were chosen on the
+  SciFact train split (`bun run eval --tune`), not on the test queries
+  above. Switching the ranking function from `ts_rank_cd` to `ts_rank` raised
+  keyword nDCG@10 from 43.4 to 59.8 on the test split.
+- Reranking on a CPU costs over two seconds a query and does not improve
+  quality on this dataset. It is off by default.
+
+## Features
+
+- **Namespaces** isolate each set of documents. Every query is scoped to one
+  namespace, and to its owner.
+- **Ingestion** of plain text, Markdown, HTML and PDF (up to 20 MB), as an
+  asynchronous job with `QUEUED`, `PROCESSING`, `COMPLETED` and `FAILED`
+  states and per-stage timings.
+- **Search** in three modes: `semantic` (cosine similarity), `keyword`
+  (Postgres full-text) and `hybrid` (weighted reciprocal rank fusion of the
+  two), with optional cross-encoder reranking and metadata filters.
+- **Chat** that answers from the namespace with numbered citations. The model
+  calls a `search` tool and an `expand` tool (neighbouring chunks) in a loop,
+  and the answer streams to the browser.
+- **Auth**: email and password sessions for the dashboard, hashed API keys
+  for the API, per-key rate limiting (120 requests a minute).
+- **Metrics**: every search logs its embedding, database, rerank and total
+  time. The metrics page and endpoint report latency percentiles per search
+  mode.
+- **Dashboard**: namespaces, documents (upload, status, delete), a search
+  playground, chat, metrics and API keys.
 
 ## How it works
 
-- **Ingestion** is asynchronous. `POST /documents` stores the document as
-  `QUEUED` and returns `202`. A worker chunks the text, embeds each chunk and
-  writes the chunks in one transaction, moving the document to `COMPLETED` or
-  `FAILED`.
-- **Storage** is a single Postgres database: `pgvector` (HNSW index) for
-  embeddings, a generated `tsvector` column (GIN index) for full-text search,
-  and `pg-boss` for the job queue.
-- **Search** has three modes: `semantic` (cosine similarity), `keyword`
-  (full-text rank) and `hybrid` (both, combined with reciprocal rank fusion).
-- **Embeddings** run locally with `bge-small-en-v1.5` (384 dimensions), so no
-  API key is needed.
-- Every search writes its embedding, database and total latency to
-  `search_logs`.
+```
+            POST /documents                         POST /search, /chat
+                  |                                         |
+        documents row (QUEUED)                       embed the query
+                  |                                         |
+        pg-boss job (same Postgres)           pgvector HNSW  +  tsvector GIN
+                  |                                         |
+   worker: parse -> chunk -> embed -> store      reciprocal rank fusion
+                  |                                         |
+         chunks (vector + tsvector)             optional cross-encoder rerank
+```
+
+- **One database.** `pgvector` with an HNSW index holds the embeddings, a
+  generated `tsvector` column with a GIN index holds the full-text index, and
+  `pg-boss` keeps the job queue in the same Postgres. Chunks are written in
+  one transaction per document, so a failed job leaves nothing half-written.
+- **Filtered vector search.** Queries filter by namespace, which can make a
+  plain HNSW scan return too few rows. Searches set
+  `hnsw.iterative_scan = 'strict_order'` so the index keeps scanning until
+  the limit is met.
+- **Chunking** is recursive: it splits on headings, then paragraphs, lines,
+  sentences and words, only going finer when a piece is still too large, with
+  overlap between neighbouring chunks.
+- **Models.** Embeddings use `bge-small-en-v1.5` (384 dimensions) and
+  reranking uses `ms-marco-MiniLM-L-6-v2`, both through
+  `@huggingface/transformers` on the CPU.
+- **Chat** uses the Anthropic SDK with a manual tool loop of at most eight
+  steps. Tool input is validated before it runs, and the loop is unit-tested
+  against a scripted model.
+
+Stack: Next.js 16 (App Router), React 19, TypeScript, Tailwind, Drizzle ORM,
+Postgres 17, better-auth, Playwright.
 
 ## Run it
 
 Open the repository in a GitHub Codespace. The dev container starts Postgres
-with pgvector, installs dependencies and applies the migrations.
+with pgvector, installs dependencies, creates `.env` and applies the
+migrations.
 
 ```bash
-bun run bootstrap you@example.com   # prints an API key and a namespace id
-bun run worker                      # terminal 1
-bun run dev                         # terminal 2
+bun run worker    # terminal 1: processes ingestion jobs
+bun run dev       # terminal 2: dashboard and API on port 3000
 ```
 
+Open the forwarded port 3000, sign up, create a namespace and upload a
+document.
+
+Chat needs an Anthropic API key. Add `ANTHROPIC_API_KEY` to `.env` (or as a
+Codespaces secret) and restart the server. Without it the chat endpoint
+returns `503` and everything else works. `CHAT_MODEL` changes the model
+(default `claude-opus-5-5`).
+
+## API
+
+Create an API key on the dashboard's API keys page, or run
+`bun run bootstrap you@example.com` to create a user, a key and a namespace
+from the terminal.
+
 ```bash
+# ingest text
 curl -X POST localhost:3000/api/v1/namespaces/$NS/documents \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"name": "notes", "text": "..."}'
+  -d '{"name": "notes", "text": "...", "metadata": {"team": "docs"}}'
 
+# ingest a file
+curl -X POST localhost:3000/api/v1/namespaces/$NS/documents \
+  -H "Authorization: Bearer $KEY" -F file=@paper.pdf
+
+# search
 curl -X POST localhost:3000/api/v1/namespaces/$NS/search \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"query": "...", "mode": "hybrid", "topK": 5}'
+  -d '{"query": "...", "mode": "hybrid", "topK": 5, "rerank": true}'
 ```
 
-## Scripts
+| Method and path (under `/api/v1`) | What it does |
+|---|---|
+| `GET, POST /namespaces` | List or create namespaces |
+| `GET, DELETE /namespaces/:id` | Read or delete a namespace |
+| `GET, POST /namespaces/:id/documents` | List documents, or ingest text or a file (returns `202`) |
+| `GET, DELETE /namespaces/:id/documents/:documentId` | Read status and timings, or delete |
+| `POST /namespaces/:id/search` | Search. Options: `mode`, `topK`, `minScore`, `rerank`, `keywordWeight`, `filter` |
+| `POST /namespaces/:id/chat` | Chat, streamed as newline-delimited JSON events |
+| `GET /namespaces/:id/metrics` | Document counts and search latency percentiles |
+| `GET, POST /api-keys`, `DELETE /api-keys/:id` | Manage API keys (creating and deleting need a login session) |
+
+## Tests
 
 | Command | What it does |
 |---|---|
-| `bun run test` | Unit tests |
-| `bun run typecheck` | Type check |
-| `bun run db:generate` | Generate a migration from `src/db/schema.ts` |
-| `bun run db:migrate` | Apply migrations |
+| `bun run test` | 21 unit tests: chunking, parsing, rate limiting, the chat loop |
+| `bun run smoke` | 23 checks against a running server and worker: auth, ingestion, all search modes, isolation between users |
+| `bun run e2e` | Playwright: sign up, create a namespace, paste and upload documents, search, metrics, API keys, sign out and back in |
+| `bun run eval` | The retrieval benchmark above |
+| `bun run lint`, `bun run typecheck` | Static checks |
+
+CI runs all of these except the benchmark on every push, against a real
+Postgres with pgvector.
+
+## Not built
+
+- Billing, teams and organisations.
+- OAuth login, email verification and password reset.
+- Webhooks, and connectors that sync from other systems.
+- The rate limiter keeps its counters in memory, so it is correct for one
+  server process only.
+- Chat is covered by unit tests with a scripted model. It has not been run
+  against the live API, because no API key was available while building it.
