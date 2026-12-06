@@ -41,6 +41,12 @@ What the numbers say:
 - Reranking on a CPU costs over two seconds a query and does not improve
   quality on this dataset. It is off by default.
 
+## Screenshots
+
+| Search | Metrics |
+|---|---|
+| ![Search playground](docs/search.png) | ![Metrics page](docs/metrics.png) |
+
 ## Features
 
 - **Namespaces** isolate each set of documents. Every query is scoped to one

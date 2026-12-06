@@ -30,7 +30,11 @@ export default function SearchPage({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (formData: FormData) => {
+  // onSubmit and not a form action: an action resets the form afterwards,
+  // which would clear the query and options the results belong to
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
     setBusy(true);
     setError(null);
     try {
@@ -54,7 +58,7 @@ export default function SearchPage({
 
   return (
     <>
-      <form action={submit} className="mb-6 flex flex-col gap-3">
+      <form onSubmit={submit} className="mb-6 flex flex-col gap-3">
         <div className="flex gap-2">
           <Input name="query" required placeholder="Search your documents" aria-label="Query" />
           <Button type="submit" disabled={busy}>
