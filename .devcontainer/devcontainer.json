@@ -1,0 +1,8 @@
+{
+  "name": "rag-platform",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/rag-platform",
+  "forwardPorts": [3000],
+  "postCreateCommand": "npm install -g bun && bun install && bun run db:migrate"
+}

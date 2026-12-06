@@ -1,36 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# rag-platform (working name)
 
-## Getting Started
+A retrieval-augmented generation backend: ingest documents into a namespace,
+then search them over an API.
 
-First, run the development server:
+Status: early. Text ingestion and search are implemented; file parsing,
+reranking, chat, login and the dashboard are not built yet.
+
+## How it works
+
+- **Ingestion** is asynchronous. `POST /documents` stores the document as
+  `QUEUED` and returns `202`. A worker chunks the text, embeds each chunk and
+  writes the chunks in one transaction, moving the document to `COMPLETED` or
+  `FAILED`.
+- **Storage** is a single Postgres database: `pgvector` (HNSW index) for
+  embeddings, a generated `tsvector` column (GIN index) for full-text search,
+  and `pg-boss` for the job queue.
+- **Search** has three modes: `semantic` (cosine similarity), `keyword`
+  (full-text rank) and `hybrid` (both, combined with reciprocal rank fusion).
+- **Embeddings** run locally with `bge-small-en-v1.5` (384 dimensions), so no
+  API key is needed.
+- Every search writes its embedding, database and total latency to
+  `search_logs`.
+
+## Run it
+
+Open the repository in a GitHub Codespace. The dev container starts Postgres
+with pgvector, installs dependencies and applies the migrations.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun run bootstrap you@example.com   # prints an API key and a namespace id
+bun run worker                      # terminal 1
+bun run dev                         # terminal 2
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```bash
+curl -X POST localhost:3000/api/v1/namespaces/$NS/documents \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"name": "notes", "text": "..."}'
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+curl -X POST localhost:3000/api/v1/namespaces/$NS/search \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "...", "mode": "hybrid", "topK": 5}'
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Command | What it does |
+|---|---|
+| `bun run test` | Unit tests |
+| `bun run typecheck` | Type check |
+| `bun run db:generate` | Generate a migration from `src/db/schema.ts` |
+| `bun run db:migrate` | Apply migrations |
