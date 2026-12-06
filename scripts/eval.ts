@@ -244,6 +244,7 @@ const tune = async () => {
   }
   const kw = await evaluate(namespace.id, queries, dataset.qrels, CONFIGS[0]!);
   console.log(`keyword\tnDCG@10 ${(kw.ndcgAt10 * 100).toFixed(1)}\tRecall@10 ${(kw.recallAt10 * 100).toFixed(1)}`);
+  await closeDb();
 };
 
 const main = async () => {
