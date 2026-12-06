@@ -41,6 +41,31 @@ What the numbers say:
 - Reranking on a CPU costs over two seconds a query and does not improve
   quality on this dataset. It is off by default.
 
+### Chat
+
+A live run of the chat endpoint against `claude-opus-5-5` over the same
+corpus: 30 SciFact test claims asked as questions, plus 5 questions the
+corpus cannot answer. Full report: [eval/CHAT_RESULTS.md](eval/CHAT_RESULTS.md).
+Reproduce with `bun run chat-eval`.
+
+| Check | Result |
+|---|---|
+| Citation markers pointing at a passage the model was not shown | 0 of 132 |
+| Cited statements fully supported by their cited passages | 99 of 104 (95.2%), 5 partly, 0 unsupported |
+| Answers citing a document SciFact labels relevant | 23 of 30 (76.7%) |
+| Out-of-corpus questions declined without outside knowledge | 5 of 5 |
+| Time to first progress event (the first search shown), p50 / p95 | 2.4 s / 5.9 s |
+| Time to first answer token, p50 / p95 | 16.3 s / 33.3 s |
+| Time to complete answer, p50 / p95 | 16.3 s / 33.3 s |
+
+- The range check and the timings are exact. Support and refusals were
+  graded by a second model call, so they are a model's judgement, and the
+  grader declined to grade 2 of the 35 answers.
+- An answer takes 2.5 searches on average. Each search is reranked on the
+  CPU (about 2 s), and the model thinks before it writes, so the answer text
+  arrives close to the end of the request. The page shows each search as it
+  happens in the meantime.
+
 ## Screenshots
 
 | Search | Chat | Metrics |
@@ -159,13 +184,14 @@ curl -X POST localhost:3000/api/v1/namespaces/$NS/search \
 
 | Command | What it does |
 |---|---|
-| `bun run test` | 21 unit tests: chunking, parsing, rate limiting, the chat loop |
+| `bun run test` | 22 unit tests: chunking, parsing, rate limiting, the chat loop |
 | `bun run smoke` | 23 checks against a running server and worker: auth, ingestion, all search modes, isolation between users |
 | `bun run e2e` | Playwright: sign up, create a namespace, paste and upload documents, search, metrics, API keys, sign out and back in |
 | `bun run eval` | The retrieval benchmark above |
+| `bun run chat-eval` | The chat evaluation above (needs an API key and spends on it) |
 | `bun run lint`, `bun run typecheck` | Static checks |
 
-CI runs all of these except the benchmark on every push, against a real
+CI runs all of these except the two evaluations on every push, against a real
 Postgres with pgvector.
 
 ## Not built
@@ -175,6 +201,6 @@ Postgres with pgvector.
 - Webhooks, and connectors that sync from other systems.
 - The rate limiter keeps its counters in memory, so it is correct for one
   server process only.
-- Chat has been run against the live API by hand and through the browser
+- Chat has been evaluated against the live API and run through the browser
   test, but CI has no API key, so there it only checks the "no key
   configured" path and the unit tests with a scripted model.
