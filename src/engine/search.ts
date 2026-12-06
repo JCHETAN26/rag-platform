@@ -7,6 +7,7 @@ import { searchLogs } from "@/db/schema";
 import { newId } from "@/lib/ids";
 
 import { embedQuery, toVectorLiteral } from "./embed";
+import { rerank } from "./rerank";
 
 export type SearchMode = "semantic" | "keyword" | "hybrid";
 
@@ -17,6 +18,11 @@ export type SearchOptions = {
   topK?: number;
   /** semantic mode only: drop results below this cosine similarity (0 to 1) */
   minScore?: number;
+  /**
+   * Re-score the retrieved chunks with a cross-encoder. Retrieval fetches
+   * `candidates` chunks (default 30) and the best `topK` are returned.
+   */
+  rerank?: boolean | { candidates?: number };
   filter?: {
     documentId?: string;
     /** chunks whose metadata contains every given key/value pair */
@@ -28,15 +34,19 @@ export type SearchResult = {
   id: string;
   documentId: string;
   sequenceNumber: number;
+  pageNumber: number | null;
   text: string;
   metadata: Metadata;
+  /** retrieval score: cosine similarity, full-text rank or fused rank */
   score: number;
+  /** cross-encoder relevance between 0 and 1, when reranking is on */
+  rerankScore?: number;
 };
 
 // Standard reciprocal rank fusion constant.
 const RRF_K = 60;
 
-const COLUMNS = sql`c.id, c.document_id AS "documentId", c.sequence_number AS "sequenceNumber", c.text, c.metadata`;
+const COLUMNS = sql`c.id, c.document_id AS "documentId", c.sequence_number AS "sequenceNumber", c.page_number AS "pageNumber", c.text, c.metadata`;
 
 const buildWhere = (options: SearchOptions) => {
   const conditions: SQL[] = [sql`c.namespace_id = ${options.namespaceId}`];
@@ -58,8 +68,17 @@ const tsQuery = (query: string) =>
   sql`(SELECT replace(plainto_tsquery('english', ${query})::text, '&', '|')::tsquery AS q) tq`;
 
 export const search = async (options: SearchOptions) => {
-  const { query, mode = "semantic", topK = 10 } = options;
+  const { query, mode = "semantic", topK: requestedTopK = 10 } = options;
   const started = performance.now();
+
+  const rerankCandidates = options.rerank
+    ? Math.max(
+        requestedTopK,
+        (typeof options.rerank === "object" && options.rerank.candidates) || 30,
+      )
+    : 0;
+  // what retrieval fetches; reranking trims it back to requestedTopK
+  const topK = options.rerank ? rerankCandidates : requestedTopK;
 
   let embedMs = 0;
   let vector: SQL | null = null;
@@ -131,15 +150,26 @@ export const search = async (options: SearchOptions) => {
   });
   const dbMs = performance.now() - dbStarted;
 
-  let results = (rows as unknown as SearchResult[]).map((row) => ({
-    ...row,
-    score: Number(row.score),
-  }));
+  let results: SearchResult[] = (rows as unknown as SearchResult[]).map(
+    (row) => ({ ...row, score: Number(row.score) }),
+  );
   if (mode === "semantic" && typeof options.minScore === "number") {
     results = results.filter((r) => r.score >= options.minScore!);
   }
 
-  const timing = { embedMs, dbMs, totalMs: performance.now() - started };
+  let rerankMs = 0;
+  if (options.rerank) {
+    const rerankStarted = performance.now();
+    results = (await rerank(query, results)).slice(0, requestedTopK);
+    rerankMs = performance.now() - rerankStarted;
+  }
+
+  const timing = {
+    embedMs,
+    dbMs,
+    rerankMs,
+    totalMs: performance.now() - started,
+  };
 
   // best effort: a failed log write must not fail the search
   void db
@@ -147,12 +177,38 @@ export const search = async (options: SearchOptions) => {
     .values({
       id: newId("log"),
       namespaceId: options.namespaceId,
-      mode,
-      topK,
+      mode: options.rerank ? `${mode}+rerank` : mode,
+      topK: requestedTopK,
       resultCount: results.length,
       ...timing,
     })
     .catch(() => {});
 
   return { results, timing };
+};
+
+/**
+ * The chunks around a given chunk in its document, in reading order. Lets a
+ * caller widen the context of a search hit without another search.
+ */
+export const expandChunk = async ({
+  namespaceId,
+  documentId,
+  sequenceNumber,
+  window = 2,
+}: {
+  namespaceId: string;
+  documentId: string;
+  sequenceNumber: number;
+  window?: number;
+}) => {
+  const rows = await db.execute(sql`
+    SELECT ${COLUMNS}
+    FROM chunks c
+    WHERE c.namespace_id = ${namespaceId}
+      AND c.document_id = ${documentId}
+      AND c.sequence_number BETWEEN ${sequenceNumber - window} AND ${sequenceNumber + window}
+    ORDER BY c.sequence_number
+  `);
+  return rows as unknown as Omit<SearchResult, "score">[];
 };

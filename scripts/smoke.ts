@@ -103,12 +103,58 @@ const main = async () => {
     filtered,
   );
 
+  const reranked = await top({ query: "how long does delivery take?", mode: "hybrid", topK: 2, rerank: true });
+  check(
+    "reranking returns scored results with the shipping doc first",
+    reranked.length === 2 &&
+      reranked[0].documentId === ids["shipping-help"] &&
+      reranked[0].rerankScore > reranked[1].rerankScore,
+    reranked,
+  );
+
+  // file upload: an HTML file goes through parsing before chunking
+  const form = new FormData();
+  form.append(
+    "file",
+    new File(
+      ["<html><body><h1>Returns</h1><p>Items can be returned within 45 days for a full refund.</p><script>ignored()</script></body></html>"],
+      "returns.html",
+      { type: "text/html" },
+    ),
+  );
+  form.append("metadata", JSON.stringify({ team: "support" }));
+  const uploadRes = await fetch(`${BASE}/api/v1/namespaces/${NS}/documents`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${KEY}` },
+    body: form,
+  });
+  const upload = (await uploadRes.json()) as any;
+  check("queues an uploaded file", uploadRes.status === 202 && upload.data?.sourceType === "file", upload);
+  ids["returns.html"] = upload.data?.id;
+  const uploaded = await waitForDocument(ids["returns.html"]!);
+  check("processes the uploaded file", uploaded?.status === "COMPLETED", uploaded);
+  const refund = await top({ query: "refund window", mode: "hybrid", topK: 1 });
+  check(
+    "search finds text from the uploaded file",
+    refund[0]?.documentId === ids["returns.html"] && !refund[0].text.includes("ignored"),
+    refund,
+  );
+
+  const badForm = new FormData();
+  badForm.append("file", new File(["PK"], "archive.zip"));
+  const badUpload = await fetch(`${BASE}/api/v1/namespaces/${NS}/documents`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${KEY}` },
+    body: badForm,
+  });
+  check("rejects an unsupported file type", badUpload.status === 400);
+
   const other = await call("POST", `/namespaces/ns_doesnotexist/search`, { query: "x" });
   check("unknown namespace is not found", other.status === 404, other);
 
-  for (const doc of DOCS) {
-    const deleted = await call("DELETE", `/namespaces/${NS}/documents/${ids[doc.name]}`);
-    check(`deletes ${doc.name}`, deleted.status === 200, deleted);
+  for (const [name, id] of Object.entries(ids)) {
+    const deleted = await call("DELETE", `/namespaces/${NS}/documents/${id}`);
+    check(`deletes ${name}`, deleted.status === 200, deleted);
   }
 
   const after = await top({ query: "INV-4471", mode: "keyword", topK: 3 });

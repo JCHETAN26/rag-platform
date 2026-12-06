@@ -8,7 +8,12 @@ export type ChunkOptions = {
 export type TextChunk = {
   sequenceNumber: number;
   text: string;
+  /** offset of the chunk in the normalised text, see `normalizeText` */
+  start: number;
 };
+
+export const normalizeText = (input: string) =>
+  input.replace(/\r\n?/g, "\n").trim();
 
 // Tried in order: split on the coarsest boundary that makes pieces fit.
 const SEPARATORS = ["\n# ", "\n## ", "\n### ", "\n\n", "\n", ". ", " "];
@@ -69,29 +74,42 @@ export const chunkText = (
     throw new Error("overlap must be between 0 and chunkSize");
   }
 
-  const text = input.replace(/\r\n?/g, "\n").trim();
+  const text = normalizeText(input);
   if (!text) return [];
 
-  // leave room for the overlap prefix so chunks never exceed chunkSize
+  // leave room for the overlap prefix so chunks never exceed chunkSize.
+  // The pieces are contiguous slices that together cover the whole text.
   const pieces = splitRecursive(text, chunkSize - overlap, SEPARATORS);
 
-  const merged: string[] = [];
+  const merged: { text: string; start: number }[] = [];
   let current = "";
+  let currentStart = 0;
+  let offset = 0;
   for (const piece of pieces) {
     if (current && current.length + piece.length > chunkSize - overlap) {
-      merged.push(current);
+      merged.push({ text: current, start: currentStart });
       current = "";
+      currentStart = offset;
     }
     current += piece;
+    offset += piece.length;
   }
-  if (current) merged.push(current);
+  if (current) merged.push({ text: current, start: currentStart });
 
   const chunks: TextChunk[] = [];
   for (const [i, body] of merged.entries()) {
-    const previous = i > 0 ? merged[i - 1]! : "";
+    const previous = i > 0 ? merged[i - 1]!.text : "";
     const tail = overlap > 0 ? overlapTail(previous, overlap) : "";
-    const chunk = (tail + body).trim();
-    if (chunk) chunks.push({ sequenceNumber: chunks.length, text: chunk });
+    const raw = tail + body.text;
+    const leading = raw.length - raw.trimStart().length;
+    const chunk = raw.trim();
+    if (chunk) {
+      chunks.push({
+        sequenceNumber: chunks.length,
+        text: chunk,
+        start: body.start - tail.length + leading,
+      });
+    }
   }
   return chunks;
 };

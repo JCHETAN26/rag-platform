@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { chunkText } from "./chunk";
+import { chunkText, normalizeText } from "./chunk";
 
 const words = (n: number, word = "lorem") =>
   Array.from({ length: n }, (_, i) => `${word}${i}`).join(" ");
@@ -12,7 +12,9 @@ describe("chunkText", () => {
 
   test("keeps short text as one chunk", () => {
     const chunks = chunkText("A short note.");
-    expect(chunks).toEqual([{ sequenceNumber: 0, text: "A short note." }]);
+    expect(chunks).toEqual([
+      { sequenceNumber: 0, text: "A short note.", start: 0 },
+    ]);
   });
 
   test("never exceeds chunkSize and numbers chunks in order", () => {
@@ -51,6 +53,16 @@ describe("chunkText", () => {
   test("hard-cuts text with no boundaries", () => {
     const chunks = chunkText("x".repeat(1000), { chunkSize: 200, overlap: 0 });
     expect(chunks).toHaveLength(5);
+  });
+
+  test("start points at the chunk in the normalised text", () => {
+    const input = `  ## Intro\r\n\r\n${words(300)}\n\n## Details\n\n${words(300, "ipsum")}  `;
+    const text = normalizeText(input);
+    const chunks = chunkText(input, { chunkSize: 300, overlap: 50 });
+    expect(chunks.length).toBeGreaterThan(5);
+    for (const chunk of chunks) {
+      expect(text.slice(chunk.start, chunk.start + chunk.text.length)).toBe(chunk.text);
+    }
   });
 
   test("rejects invalid options", () => {

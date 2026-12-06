@@ -21,6 +21,10 @@ const tsvector = customType<{ data: string }>({
   dataType: () => "tsvector",
 });
 
+const bytea = customType<{ data: Buffer }>({
+  dataType: () => "bytea",
+});
+
 const createdAt = timestamp("created_at", { withTimezone: true })
   .notNull()
   .defaultNow();
@@ -73,6 +77,7 @@ export const documentStatus = pgEnum("document_status", [
 ]);
 
 export type DocumentStats = {
+  parseMs: number;
   chunkMs: number;
   embedMs: number;
   storeMs: number;
@@ -86,8 +91,11 @@ export const documents = pgTable(
       .notNull()
       .references(() => namespaces.id, { onDelete: "cascade" }),
     name: text("name"),
-    sourceType: text("source_type").$type<"text">().notNull(),
+    sourceType: text("source_type").$type<"text" | "file">().notNull(),
     sourceText: text("source_text"),
+    fileName: text("file_name"),
+    mimeType: text("mime_type"),
+    fileSize: integer("file_size"),
     metadata: jsonb("metadata").$type<Metadata>().notNull().default({}),
     status: documentStatus("status").notNull().default("QUEUED"),
     error: text("error"),
@@ -107,6 +115,15 @@ export const documents = pgTable(
   ],
 );
 
+// Uploaded files live in their own table so listing documents never reads
+// the file bytes.
+export const documentFiles = pgTable("document_files", {
+  documentId: text("document_id")
+    .primaryKey()
+    .references(() => documents.id, { onDelete: "cascade" }),
+  data: bytea("data").notNull(),
+});
+
 export const chunks = pgTable(
   "chunks",
   {
@@ -119,6 +136,8 @@ export const chunks = pgTable(
       .notNull()
       .references(() => namespaces.id, { onDelete: "cascade" }),
     sequenceNumber: integer("sequence_number").notNull(),
+    // set for paged formats such as PDF
+    pageNumber: integer("page_number"),
     text: text("text").notNull(),
     metadata: jsonb("metadata").$type<Metadata>().notNull().default({}),
     embedding: vector("embedding", {
@@ -156,6 +175,7 @@ export const searchLogs = pgTable(
     resultCount: integer("result_count").notNull(),
     embedMs: real("embed_ms").notNull(),
     dbMs: real("db_ms").notNull(),
+    rerankMs: real("rerank_ms").notNull().default(0),
     totalMs: real("total_ms").notNull(),
     createdAt,
   },
