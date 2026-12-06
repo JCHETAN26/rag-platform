@@ -198,7 +198,12 @@ const gradeWithRetry = async (run: Run): Promise<Grade | null> => {
     } catch (error) {
       const reason = error instanceof Error ? error.message.slice(0, 100) : String(error);
       console.log(`  grader failed: ${reason}${attempt < 3 ? ", retrying" : ", left ungraded"}`);
-      if (attempt === 3) return null;
+      // only a refusal is a property of the answer; anything else (no credit,
+      // rate limit, network) would make the whole run meaningless
+      if (attempt === 3) {
+        if (reason.includes("refusal")) return null;
+        throw error;
+      }
     }
   }
 };
@@ -211,9 +216,18 @@ const progress: Record<string, unknown> =
   !process.argv.includes("--fresh") && existsSync(PROGRESS)
     ? JSON.parse(readFileSync(PROGRESS, "utf8"))
     : {};
-const once = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+const once = async <T extends { error: string | null }>(
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> => {
   if (key in progress) return progress[key] as T;
   const value = await work();
+  // A failed request says nothing about the answer, and a run that keeps
+  // failing (no credit, server down) should stop instead of filling the
+  // report with errors. It is not saved, so the next run asks again.
+  if (value.error) {
+    throw new Error(`Chat request failed for "${key.slice(0, 60)}": ${value.error}. Check the server log.`);
+  }
   progress[key] = value;
   mkdirSync(".cache", { recursive: true });
   writeFileSync(PROGRESS, JSON.stringify(progress));
