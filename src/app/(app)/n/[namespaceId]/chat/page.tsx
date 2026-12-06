@@ -77,7 +77,10 @@ export default function ChatPage({
 
   // applies a change to the assistant message being written
   const updateLast = (change: (message: Message) => Message) =>
-    setMessages((all) => [...all.slice(0, -1), change(all.at(-1)!)]);
+    setMessages((all) => {
+      const last = all.at(-1);
+      return last?.role === "assistant" ? [...all.slice(0, -1), change(last)] : all;
+    });
 
   const handle = (event: ChatEvent) => {
     switch (event.type) {
@@ -185,7 +188,16 @@ export default function ChatPage({
           )}
         </div>
 
-        <form action={send} className="mt-6 flex items-end gap-2">
+        {/* onSubmit and not a form action: an action runs as a transition, so
+            the messages it adds would be applied after the stream's updates
+            and the first event would find no message to write to */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+          className="mt-6 flex items-end gap-2"
+        >
           <Textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
